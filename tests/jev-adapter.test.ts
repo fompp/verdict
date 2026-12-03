@@ -24,7 +24,10 @@ import jevAdapter, {
 	VERDICT_QUESTIONS,
 	parseJevConfidence,
 	parseJevReason,
+	parsePromptCriteria,
 	parseVerdictChoices,
+	USER_RULES_HEADER,
+	VERDICT_CRITERIA_MARKER,
 	verdictText,
 	wireModel,
 } from "../extensions/jev-adapter.ts";
@@ -450,5 +453,17 @@ describe("restricted verdict sets (approval modes)", () => {
 	test("verdictText with two-key probabilities lists only the present verdict", () => {
 		expect(verdictText(decisionResponse("allow", { allow: 0.7, deny: 0.3 }, 0.65))).toBe("<verdict>allow</verdict> jev: allow 70% (confidence 65%; deny 30%)");
 		expect(parseJevReason(verdictText(decisionResponse("allow", { allow: 0.7, deny: 0.3 }, 0.65)))).toMatchObject({ choice: "allow", probabilities: { allow: 70, ask: 0, deny: 30 } });
+	});
+
+	test("buildDecisionsBody applies prompt criteria marked by pi-verdict", () => {
+		const prompt = `intro\n\nVerdicts:\n- allow: A-OK\n- deny: X\n${VERDICT_CRITERIA_MARKER}\n\n${USER_RULES_HEADER}\n- allow: rule-bullet`;
+		const crit = parsePromptCriteria(prompt);
+		expect(crit).toEqual({ allow: "A-OK", deny: "X" });
+		const body = buildDecisionsBody("s", "m", undefined, ["allow", "ask", "deny"], crit) as { questions: { verdict: { criteria: Record<string, string> } } };
+		expect(body.questions.verdict.criteria.deny).toBe("X");
+		expect(body.questions.verdict.criteria.allow).toBe("A-OK");
+		expect(body.questions.verdict.criteria.ask).toBe(VERDICT_QUESTIONS.verdict.criteria.ask);
+		expect(parsePromptCriteria("intro\n- deny: X")).toBeNull();
+		expect(buildDecisionsBody("s", "m", undefined, ["allow", "ask", "deny"], null)).toEqual({ model: "m", state: "s", questions: VERDICT_QUESTIONS });
 	});
 });

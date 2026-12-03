@@ -190,6 +190,20 @@ export function extractState(context: { messages: unknown[] }): string {
  *  jev `choice` question offers only the allowed verdicts. */
 export const VERDICT_CHOICES_PREFIX = "Allowed verdicts: ";
 
+/** Marker line (own line, inside the "Verdicts:" section) the classifier system prompt carries when an extension replaced verdict criteria (EX-5).
+ *  `streamDecisions` then reads the already mode-merged `- <verdict>: <text>` lines from the prompt and uses them as the jev criteria. */
+export const VERDICT_CRITERIA_MARKER = "Verdict criteria: set by an extension";
+
+/** Verdict criteria lines of a prompt carrying `VERDICT_CRITERIA_MARKER`; null without the marker. Scans only the part before the user-rules block (its bullets also start with `- `). */
+export function parsePromptCriteria(systemPrompt: string): Partial<Record<Verdict, string>> | null {
+	if (!systemPrompt.split("\n").includes(VERDICT_CRITERIA_MARKER)) return null;
+	const rulesAt = systemPrompt.indexOf(USER_RULES_HEADER);
+	const head = rulesAt >= 0 ? systemPrompt.slice(0, rulesAt) : systemPrompt;
+	const out: Partial<Record<Verdict, string>> = {};
+	for (const m of head.matchAll(/^- (allow|ask|deny): (.+)$/gm)) out[m[1] as Verdict] = m[2];
+	return out;
+}
+
 /** Listed verdicts of the `Allowed verdicts:` marker line, or all three when absent. */
 export function parseVerdictChoices(systemPrompt: string): Verdict[] {
 	const m = /^Allowed verdicts: ((?:allow|ask|deny)(?:, (?:allow|ask|deny))*)$/m.exec(systemPrompt);
@@ -198,8 +212,8 @@ export function parseVerdictChoices(systemPrompt: string): Verdict[] {
 
 const NO_ASK_INSTRUCTIONS_TAIL = "No human is available to confirm: choose deny only when a deny criterion clearly applies, otherwise allow.";
 
-export function buildDecisionsBody(state: string, model: string = wireModel(), extraInstructions?: string, choices: readonly Verdict[] = VERDICTS): Record<string, unknown> {
-	if (!extraInstructions && choices.length === VERDICTS.length) return { model, state, questions: VERDICT_QUESTIONS };
+export function buildDecisionsBody(state: string, model: string = wireModel(), extraInstructions?: string, choices: readonly Verdict[] = VERDICTS, promptCriteria: Partial<Record<Verdict, string>> | null = null): Record<string, unknown> {
+	if (!extraInstructions && choices.length === VERDICTS.length && promptCriteria === null) return { model, state, questions: VERDICT_QUESTIONS };
 	const base = VERDICT_QUESTIONS.verdict;
 	const criteria: Record<string, string> = {};
 	for (const v of choices) criteria[v] = base.criteria[v];
@@ -209,6 +223,7 @@ export function buildDecisionsBody(state: string, model: string = wireModel(), e
 		criteria.allow = `${base.criteria.allow}; also potentially risky but plausibly intended actions (deletion, writes outside the project, network operations, package installs, environment/state changes) — no human is available to confirm`;
 		instructions = instructions.replace(/When unsure, prefer ask\.$/, NO_ASK_INSTRUCTIONS_TAIL);
 	}
+	if (promptCriteria) for (const v of choices) if (promptCriteria[v] !== undefined) criteria[v] = promptCriteria[v];
 	if (extraInstructions) instructions = `${instructions}\n\n${extraInstructions}`;
 	return { model, state, questions: { ...VERDICT_QUESTIONS, verdict: { ...base, instructions, criteria } } };
 }
@@ -329,7 +344,7 @@ export function streamDecisions(transport: Transport, model: { api: string; prov
 			const response = await fetcher(decisionsUrl(transport), {
 				method: "POST",
 				headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json" },
-				body: JSON.stringify(buildDecisionsBody(extractState(context), wire, extra, parseVerdictChoices(spJoined))),
+				body: JSON.stringify(buildDecisionsBody(extractState(context), wire, extra, parseVerdictChoices(spJoined), parsePromptCriteria(spJoined))),
 				signal: options?.signal,
 			});
 			const text = await response.text();
