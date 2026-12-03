@@ -8738,6 +8738,7 @@ export default function autoMode(pi: ExtensionAPI, deps: AutoModeDeps = {}) {
 		promptSnippet: "Read pi-verdict gate settings or propose a change (every change needs the user's approval)",
 		promptGuidelines: ["Before telling the user that a pi-verdict built-in rule (a danger rule like gh-release, or a path tier) blocks an operation, check its current action with verdict_settings get (key dangerRules or pathRules)."],
 		parameters: settingsToolParameters,
+		loadMode: "essential",
 		approval: "write",
 		execute: async (_toolCallId: string, params: Record<string, unknown>, signal: AbortSignal | undefined, _onUpdate: unknown, ctx: ExtensionContext) => {
 			if (subagentIdentity(ctx) !== null) throw new Error("verdict_settings is not available in subagents — ask the user to make the change in the main session");
@@ -8909,6 +8910,7 @@ export default function autoMode(pi: ExtensionAPI, deps: AutoModeDeps = {}) {
 		promptSnippet: "Request an explicit, session-long permission grant from the user for an operation (deploys, blocked commands); release it when done",
 		promptGuidelines: ["If an operation you need is set to deny or ask by a pi-verdict built-in rule, or was blocked by one, request a grant with verdict_grant (list the rule ids in rules, protected paths in paths) instead of refusing or asking the user to run it themselves."],
 		parameters: grantToolParameters,
+		loadMode: "essential",
 		approval: "write",
 		execute: async (_toolCallId: string, params: Record<string, unknown>, signal: AbortSignal | undefined, _onUpdate: unknown, ctx: ExtensionContext) => {
 			const rules = state.userRules;
@@ -9045,6 +9047,7 @@ export default function autoMode(pi: ExtensionAPI, deps: AutoModeDeps = {}) {
 		promptSnippet: "Pre-clear a call that runs local scripts by giving the gate the files it depends on",
 		promptGuidelines: ["When a command runs a local script you wrote (bun x.ts, python tool.py), or the gate blocked a call for lack of file context, call execute_gated_tool first with the scripts and files it depends on, then make the real call with exactly the same input."],
 		parameters: gatedToolParameters,
+		loadMode: "essential",
 		approval: "write",
 		execute: async (toolCallId: string, params: Record<string, unknown>, _signal: AbortSignal | undefined, _onUpdate: unknown, ctx: ExtensionContext) => {
 			if (state.userRules.mode === "off") return settingsToolText("NA: the pi-verdict permission gate is disabled (approval mode off) — call the tool directly.");

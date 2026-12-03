@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/lang/zh-CN/
 
 ## [Unreleased]
 
+### Fixed
+
+- Keep `verdict_grant`, `verdict_settings`, and `execute_gated_tool` directly callable when omp's `tools.commands` is enabled, so using them no longer requires approval of an outer `bash` call. Grant, settings, and wrapped-call approval checks are unchanged.
+
 ## [2.2.0] - 2026-12-03
 
 ### Added
