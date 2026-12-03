@@ -2005,6 +2005,12 @@ function transcriptSafe(text: string, cap = MAX_ENTRY_CHARS): string {
 
 /** `cap` is the per-entry length limit: history lines keep MAX_ENTRY_CHARS, the action under review gets BASH_MAX_MATCH_LEN so the classifier sees what the rules saw (F2). */
 function toolCallLine(name: string, args: Record<string, unknown>, cap = MAX_ENTRY_CHARS): string {
+	if ((name === "ssh_exec" || name === "ssh_transfer") && typeof args.target === "string") {
+		const text = name === "ssh_exec"
+			? `${name}: host ${args.host} target ${args.target} command ${args.command}${args.cwd ? ` cwd ${args.cwd}` : ""} sudo ${args.sudo}`
+			: `${name}: host ${args.host} target ${args.target} ${args.direction} ${args.localPath} ↔ ${args.remotePath} files ${args.files} bytes ${args.totalBytes} existing ${args.existing}`;
+		return transcriptSafe(text, cap);
+	}
 	if (typeof args.command === "string") return `${name}: ${transcriptSafe(args.command, cap)}`;
 	if (typeof args.path === "string") return `${name}: ${transcriptSafe(args.path, cap)}`;
 	return `${name}: ${transcriptSafe(JSON.stringify(args), cap)}`;
@@ -3009,6 +3015,7 @@ export interface AdjudicateEnv {
 	complete: CompletionFn;
 	host: PipelineHost;
 	signal?: AbortSignal;
+	sshReview?: { requiredReason?: string };
 	getFallbackModel?: () => { model: NonNullable<ExtensionContext["model"]>; thinking: ThinkingLevel } | null;
 	/** Live-status hook: called right before each gray-zone model call; UI-free (the handler renders it). */
 	onPhase?: (phase: "classifier" | "fallback", modelId: string) => void;
@@ -3286,7 +3293,12 @@ async function adjudicateRuled(
 	rule: RuleResult,
 	fileIn: GateFileIn,
 ): Promise<Verdict> {
-	if (rule.verdict === "allow") return { verdict: "allow", reason: rule.reason ?? "", source: "rule", degraded: false };
+	const finishAllow = (verdict: Verdict, record?: AuditRecord): Verdict => {
+		if (env.sshReview?.requiredReason) return { ...verdict, verdict: "ask", autoResolve: "deny", ...(record && state.audit ? { pendingAudit: record } : {}) };
+		if (record) state.audit?.append(record);
+		return verdict;
+	};
+	if (rule.verdict === "allow") return finishAllow({ verdict: "allow", reason: rule.reason ?? "", source: "rule", degraded: false });
 	const builtin = rule.builtin ?? [];
 
 	// #62: the audit surface widens to protected-path asks (their user answers grade the
@@ -3329,8 +3341,7 @@ async function adjudicateRuled(
 			const check = await grantConsensus(state, env, actionLine, { ...classifierPolicy(state), grants: covering, grantPaths: true, task: GRANT_COVERAGE_TASK }, ["allow", "ask"]);
 			if (check.allowed) {
 				const source = rule.gate ? "protected-path" : "rule";
-				state.audit?.append({ ...buildRecord({ verdict: "allow", reason: `permission grant ${ids} covers this gated access: ${check.reason}`, source: "protected-path", degraded: false }, check.raw, "-"), detail: rule.detail });
-				return { verdict: "allow", reason: `permission grant ${ids} covers this gated access`, source, degraded: false };
+				return finishAllow({ verdict: "allow", reason: `permission grant ${ids} covers this gated access`, source, degraded: false }, { ...buildRecord({ verdict: "allow", reason: `permission grant ${ids} covers this gated access: ${check.reason}`, source: "protected-path", degraded: false }, check.raw, "-"), detail: rule.detail });
 			}
 		}
 	}
@@ -3392,8 +3403,8 @@ async function adjudicateRuled(
 		if (eff?.verdict !== "allow" && mode === "supervised" && env.hasUI) {
 			return { verdict: "ask", reason: (eff?.reason ?? reason) + SUPERVISED_SUFFIX, source: eff?.source ?? "fail-closed", degraded: false, autoResolve: "deny", ...ffields, ...(state.audit ? { pendingAudit: fcRecord } : {}) };
 		}
+		if (eff?.verdict === "allow") return finishAllow({ verdict: "allow", reason: eff.reason, source: "classifier", degraded: false }, fcRecord);
 		state.audit?.append(fcRecord);
-		if (eff?.verdict === "allow") return { verdict: "allow", reason: eff.reason, source: "classifier", degraded: false };
 		if (eff) return { verdict: "deny", reason: eff.reason, source: eff.source, degraded: !env.hasUI };
 		return { verdict: "deny", reason, source: "fail-closed", degraded: false };
 	}
@@ -3478,8 +3489,8 @@ async function adjudicateRuled(
 				: "consult";
 		return { verdict: "ask", reason: effVerdict === "deny" ? effReason + SUPERVISED_SUFFIX : effReason, source: effSource, degraded: false, shadow, autoResolve, ...ffields, ...(state.audit ? { pendingAudit: grayRecord } : {}) };
 	}
+	if (effVerdict === "allow") return finishAllow({ verdict: "allow", reason: effReason, source: effSource, degraded: false, shadow }, grayRecord);
 	state.audit?.append(grayRecord);
-	if (effVerdict === "allow") return { verdict: "allow", reason: effReason, source: effSource, degraded: false, shadow };
 	if (effVerdict === "deny") return { verdict: "deny", reason: effReason, source: effSource, degraded: false, shadow, ...ffields };
 	// ask: no UI downgrades to deny (ask downgrade, CONTEXT.md entry)
 	return { verdict: "deny", reason: effReason, source: effSource, degraded: true, shadow, ...ffields };
@@ -3532,6 +3543,7 @@ export async function adjudicate(
 	const rule = classifyByRules(call.toolName, call.input, env.cwd, state.userRules, state.anchoredDenyPathBases(env.cwd));
 	const viaWrapper = extra !== undefined;
 	if (rule.verdict === "allow") return adjudicateRuled(state, call, env, rule, { files: EMPTY_FILE_CONTEXT, explanation: null, digest: "", viaWrapper });
+	if (env.sshReview) return adjudicateRuled(state, call, env, rule, { files: EMPTY_FILE_CONTEXT, explanation: null, digest: "", viaWrapper: false });
 	// SC-1/SC-2/SC-6: the local scripts the command runs (+ agent-listed files) become file context; their content digest is part of every key
 	const bases = state.anchoredDenyPathBases(env.cwd);
 	const scripts = toolKind(call.toolName) === "command" && typeof call.input.command === "string" ? detectLocalScripts(call.input.command, env.cwd) : [];
@@ -5246,7 +5258,10 @@ export function approveCodeMarkdown(
 	pretty = false,
 ): { header: string; markdown: string } | null {
 	if (typeof input.command === "string") {
-		return { header: displaySafe(toolName), markdown: fencedBlock(input.command, "bash", cap, pretty) };
+		const header = toolName === "ssh_exec" && typeof input.target === "string"
+			? `${toolName}: ${input.host} (${input.target})${input.cwd ? ` cwd ${input.cwd}` : ""} sudo ${input.sudo}`
+			: toolName;
+		return { header: displaySafe(header), markdown: fencedBlock(input.command, "bash", cap, pretty) };
 	}
 	if (typeof input.code === "string") {
 		return { header: displaySafe(toolName), markdown: fencedBlock(input.code, input.language === "py" ? "python" : input.language === "js" ? "javascript" : "", cap, pretty) };
@@ -6392,8 +6407,8 @@ export function rootRuleReviewScreen(d: {
  *  dialog. Hosts without the rich dialog get the plain yes/no `confirm`, which cannot remember (PR-9: returns `{ allow: true }`).
  *  Dialogs are serialized process-wide (omp queues `confirm`/`select` but not `custom`), and
  *  `signal` cancels a pending or shown dialog → "aborted". */
-async function confirmAsk(ui: UiContext, spec: ApproveDialogSpec, opts: { signal?: AbortSignal; explain?: (question: string | null) => Promise<ExplainGateResult> } = {}): Promise<AskDecision | "aborted"> {
-	const { signal, explain } = opts;
+async function confirmAsk(ui: UiContext, spec: ApproveDialogSpec, opts: { signal?: AbortSignal; explain?: (question: string | null) => Promise<ExplainGateResult>; failClosedDismissal?: boolean } = {}): Promise<AskDecision | "aborted"> {
+	const { signal, explain, failClosedDismissal } = opts;
 	const dialogOpts = signal ? { signal } : undefined;
 	return serializeDialog(async (): Promise<AskDecision | "aborted"> => {
 		let explanation: string | undefined;
@@ -6402,6 +6417,7 @@ async function confirmAsk(ui: UiContext, spec: ApproveDialogSpec, opts: { signal
 			const pick = await pickAsk(ui, { ...spec, explain: explain !== undefined, explanation }, signal);
 			if (signal?.aborted) return "aborted";
 			if (pick === undefined) {
+				if (failClosedDismissal && typeof ui.custom === "function") return { allow: false };
 				const ok = await ui.confirm(displaySafe(spec.title), displaySafe(spec.fallbackMessage), dialogOpts);
 				if (signal?.aborted) return "aborted";
 				return ok ? { allow: true } : { allow: false };
@@ -7013,7 +7029,7 @@ export default function autoMode(pi: ExtensionAPI, deps: AutoModeDeps = {}) {
 	/** Verdict -> UI (this extension's single verdict presentation point): look up the template by source x degraded, text is
 	 *  byte-identical to before the refactor. Notifications on the protected-path branch never carry path plaintext or the action line
 	 *  (PP-6: notifications and block reason flow back into the agent context). */
-	async function presentVerdict(v: Verdict, call: { toolName: string; input: Record<string, unknown> }, action: string, ui: UiContext, opts: { label: string | null; signal?: AbortSignal; ctx: ExtensionContext; callId?: string }): Promise<{ block: true; reason: string } | undefined | "aborted"> {
+	async function presentVerdict(v: Verdict, call: { toolName: string; input: Record<string, unknown> }, action: string, ui: UiContext, opts: { label: string | null; signal?: AbortSignal; ctx: ExtensionContext; callId?: string; sshReview?: { requiredReason?: string } }): Promise<{ block: true; reason: string } | undefined | "aborted"> {
 		const note = (msg: string, level: "info" | "warning" | "error"): void => ui.notify(opts.label ? msg.replace(/^🛡️ /u, `🛡️ [${opts.label}] `) : msg, level);
 		const titled = (t: string): string => (opts.label ? t.replace(/^🛡️ /u, `🛡️ [${opts.label}] `) : t);
 		// PR-10: root sessions only (subagents cannot call verdict_grant); without a call id the invitation cannot be delivered
@@ -7074,7 +7090,7 @@ export default function autoMode(pi: ExtensionAPI, deps: AutoModeDeps = {}) {
 				toolName: call.toolName,
 				input: call.input,
 				action,
-				reasonLine: v.reason,
+				reasonLine: v.reason + (opts.sshReview?.requiredReason ? `\n${opts.sshReview.requiredReason}` : ""),
 				detail: v.detail ?? "(see pi-verdict.json)",
 				question: "Allow this access?",
 				remember: v.approvalKey !== undefined,
@@ -7082,8 +7098,8 @@ export default function autoMode(pi: ExtensionAPI, deps: AutoModeDeps = {}) {
 				jev: null,
 				minConfidence: null,
 				nerdFont: state.userRules.footer === "full",
-				fallbackMessage: `${action}\n\n${v.reason}\n\nProtected path: ${v.detail ?? "(see pi-verdict.json)"}\n\nAllow this access?`,
-			}, { signal: opts.signal });
+				fallbackMessage: `${action}\n\n${v.reason}${opts.sshReview?.requiredReason ? `\n${opts.sshReview.requiredReason}` : ""}\n\nProtected path: ${v.detail ?? "(see pi-verdict.json)"}\n\nAllow this access?`,
+			}, { signal: opts.signal, failClosedDismissal: !!opts.sshReview });
 			if (d === "aborted") return "aborted";
 			if (d.allow && d.remember && v.approvalKey) rememberApproval(v.approvalKey, call.toolName, opts.ctx, note);
 			noteInvite(d);
@@ -7095,7 +7111,7 @@ export default function autoMode(pi: ExtensionAPI, deps: AutoModeDeps = {}) {
 			return { block: true, reason: blockedReason("user-declined", declineDetail("user declined protected-path access", d.reason)) };
 		}
 		const label = v.source === "rule" ? "Rule" : v.source === "fail-closed" ? "Fail-closed" : "Classifier opinion";
-		const reasonLine = `${label}: ${v.reason}`;
+		const reasonLine = `${label}: ${v.reason}${opts.sshReview?.requiredReason ? `\n${opts.sshReview.requiredReason}` : ""}`;
 		const d = await confirmAsk(ui, {
 			title: titled("🛡️ Auto Mode confirmation"),
 			toolName: call.toolName,
@@ -7109,8 +7125,8 @@ export default function autoMode(pi: ExtensionAPI, deps: AutoModeDeps = {}) {
 			jev: v.source === "classifier" ? parseJevReason(v.reason) : null,
 			minConfidence: state.userRules.confidenceThreshold,
 			nerdFont: state.userRules.footer === "full",
-			fallbackMessage: `${action}\n\n${label}: ${v.reason}\n\nAllow execution?`,
-		}, { signal: opts.signal, ...(v.noExplain ? {} : { explain: (question: string | null) => explainAsk(opts.ctx, call, action, reasonLine, question) }) });
+			fallbackMessage: `${action}\n\n${reasonLine}\n\nAllow execution?`,
+		}, { signal: opts.signal, failClosedDismissal: !!opts.sshReview, ...(v.noExplain ? {} : { explain: (question: string | null) => explainAsk(opts.ctx, call, action, reasonLine, question) }) });
 		if (d === "aborted") return "aborted";
 		if (d.allow && d.remember && v.approvalKey) rememberApproval(v.approvalKey, call.toolName, opts.ctx, note);
 		noteInvite(d);
@@ -8872,6 +8888,9 @@ export default function autoMode(pi: ExtensionAPI, deps: AutoModeDeps = {}) {
 			if (typeof tool !== "string" || tool === "" || tool === EXEC_GATED_TOOL_NAME || tool === GRANT_TOOL_NAME || tool === SETTINGS_TOOL_NAME) {
 				return settingsToolText(`Invalid tool: name the tool you will call next (not ${EXEC_GATED_TOOL_NAME}, ${GRANT_TOOL_NAME} or ${SETTINGS_TOOL_NAME}).`);
 			}
+			const delegation = probeSshDelegation(tool);
+			if (delegation === "failed") return settingsToolText("SSH authorization integration failed.");
+			if (delegation === "claimed") return settingsToolText("SSH authorization runs when the SSH tool executes; call it directly.");
 			if (typeof input !== "object" || input === null || Array.isArray(input)) return settingsToolText("Invalid input: pass the exact arguments of the call as an object.");
 			if (!Array.isArray(files) || files.length > MAX_GATED_FILES || !files.every((f) => typeof f === "string" && f.length >= 1 && f.length <= 500)) {
 				return settingsToolText(`Invalid files: an array of at most ${MAX_GATED_FILES} paths, each 1–500 characters.`);
@@ -9692,15 +9711,20 @@ export default function autoMode(pi: ExtensionAPI, deps: AutoModeDeps = {}) {
 		callId: string | undefined,
 		extra?: { files: readonly string[]; explanation: string | null },
 		out?: { verdict?: Verdict },
+		ssh?: { requiredReason?: string; signal?: AbortSignal },
 	): Promise<{ block: true; reason: string } | undefined> {
-		if (state.userRules.mode === "off") return undefined;
+		if (state.userRules.mode === "off") return ssh ? { block: true, reason: "SSH authorization is no longer active." } : undefined;
 
 		const sub = subagentIdentity(ctx);
 		const mode = state.userRules.subagentGate;
-		if (sub && mode === "off") return undefined;
+		if (sub && mode === "off") return ssh ? { block: true, reason: "SSH authorization is no longer active." } : undefined;
 		const label = sub ? subagentLabel(sub) : null;
 		// A subagent with its own UI (not produced by omp today) uses it; otherwise the root UI, else none
 		const ui: UiContext | null = !sub || ctx.hasUI ? ctx.ui : rootUi;
+		const signals = ssh ? [ctxSignal(ctx), ssh.signal].filter((s): s is AbortSignal => s !== undefined) : [];
+		const operationSignal = signals.length ? AbortSignal.any(signals) : undefined;
+		if (operationSignal?.aborted) return { block: true, reason: "SSH authorization cancelled." };
+		if (ssh?.requiredReason && (state.userRules.mode === "unattended" || !ui || (!sub && !ctx.hasUI) || (sub && mode !== "normal"))) return { block: true, reason: "SSH operation requires fresh human approval." };
 
 		const input = call.input;
 		const action = describeAction(call.toolName, input);
@@ -9728,6 +9752,7 @@ export default function autoMode(pi: ExtensionAPI, deps: AutoModeDeps = {}) {
 			...pipelineEnv(ctx),
 			// a subagent's asks are resolved by the bridge (root UI / second model), never degraded in the pipeline
 			hasUI: sub ? true : !!ctx.hasUI,
+			...(ssh ? { sshReview: ssh, signal: operationSignal } : {}),
 			...(onPhase ? { onPhase } : {}),
 		};
 		let verdict: Verdict;
@@ -9736,8 +9761,12 @@ export default function autoMode(pi: ExtensionAPI, deps: AutoModeDeps = {}) {
 		} finally {
 			if (statusShown) statusUi?.setWidget(STATUS_WIDGET_KEY, undefined);
 		}
+		if (operationSignal?.aborted) {
+			if (verdict.pendingAudit) state.audit?.append(verdict.pendingAudit);
+			return { block: true, reason: "SSH authorization cancelled." };
+		}
 		if (out) out.verdict = verdict;
-		if (!sub) {
+		if (!sub && !(ssh && verdict.verdict === "ask")) {
 			state.verdictCounts[verdict.verdict]++;
 			refreshStatus(ctx);
 		}
@@ -9757,7 +9786,7 @@ export default function autoMode(pi: ExtensionAPI, deps: AutoModeDeps = {}) {
 		type Presented = { block: true; reason: string } | undefined | "aborted";
 		const present = async (signal?: AbortSignal): Promise<Presented> => {
 			try {
-				return await presentVerdict(verdict, call, action, ui ?? ctx.ui, { label, signal, ctx, callId });
+				return await presentVerdict(verdict, call, action, ui ?? ctx.ui, { label, signal, ctx, callId, sshReview: ssh });
 			} catch (err) {
 				if (verdict.pendingAudit) state.audit?.append(verdict.pendingAudit);
 				throw err;
@@ -9775,26 +9804,30 @@ export default function autoMode(pi: ExtensionAPI, deps: AutoModeDeps = {}) {
 			if (awaiting) showStatusRow(statusUi, `awaiting your approval · ${call.toolName}`, false);
 			let r: Presented;
 			try {
-				r = await present();
+				r = await present(operationSignal);
 			} finally {
 				if (awaiting) statusUi.setWidget(STATUS_WIDGET_KEY, undefined);
 			}
+			if (operationSignal?.aborted) { finalize({}); return { block: true, reason: "SSH authorization cancelled." }; }
 			const presented = r === "aborted" ? { block: true as const, reason: blockedReason("user-declined", "user declined") } : r;
+			if (ssh && verdict.verdict === "ask") { state.verdictCounts[presented ? "deny" : "allow"]++; refreshStatus(ctx); }
 			finalize(answerAudit(presented));
 			if (presented === undefined) noteAllowed(verdictLabelFor(labelTool, allowedHow(verdict), verdict.reason));
 			return presented;
 		}
 
 		if (verdict.verdict !== "ask") {
-			const r = await present();
+			const r = await present(operationSignal);
+			if (operationSignal?.aborted || r === "aborted") return { block: true, reason: "SSH authorization cancelled." };
 			if (r === undefined) noteAllowed(verdictLabelFor(labelTool, allowedHow(verdict), verdict.reason));
-			return r === "aborted" ? undefined : r;
+			return r;
 		}
 
 		// Subagent ask resolved with no human answer: second model (only an explicit allow permits)
 		const finishWithoutHuman = async (resolution: "timeout" | "auto"): Promise<{ block: true; reason: string } | undefined> => {
 			const res = await resolveAskWithoutHuman(state, env, verdict, action);
 			finalize({ subagent: { ...sub, resolution }, ...(res.fb ? { fallback: res.fb } : {}) });
+			if (operationSignal?.aborted) return { block: true, reason: "SSH authorization cancelled." };
 			const notify = (ui ?? ctx.ui).notify.bind(ui ?? ctx.ui);
 			if (res.verdict === "allow") {
 				if (isDebug() || state.userRules.notifyAllows) notify(`🛡️ [${label}] allow (second model, no human): ${res.reason}\n  ${action}`, "info");
@@ -9808,9 +9841,10 @@ export default function autoMode(pi: ExtensionAPI, deps: AutoModeDeps = {}) {
 
 		if (mode === "normal" && ui !== null) {
 			const deadline = AbortSignal.timeout(state.userRules.subagentAskTimeoutMs);
-			const parent = ctxSignal(ctx);
+			const parent = ssh ? operationSignal : ctxSignal(ctx);
 			const signal = parent ? AbortSignal.any([deadline, parent]) : deadline;
 			const r = await present(signal);
+			if (operationSignal?.aborted) { finalize({}); return { block: true, reason: "SSH authorization cancelled." }; }
 			if (r !== "aborted") {
 				finalize({ ...answerAudit(r), subagent: { ...sub, resolution: "human" } });
 				if (r === undefined) noteAllowed(verdictLabelFor(labelTool, "user", verdict.reason));
@@ -9820,12 +9854,36 @@ export default function autoMode(pi: ExtensionAPI, deps: AutoModeDeps = {}) {
 				finalize({ subagent: { ...sub, resolution: "timeout" } });
 				return { block: true, reason: blockedReason("subagent-cancelled", "subagent run was cancelled while awaiting approval") };
 			}
+			if (ssh?.requiredReason) { finalize({ subagent: { ...sub, resolution: "timeout" } }); return { block: true, reason: "SSH operation requires fresh human approval." }; }
 			return finishWithoutHuman("timeout");
 		}
 		return finishWithoutHuman("auto");
 	}
 
-	pi.on("tool_call", (event, ctx) =>
-		gateCall({ toolName: event.toolName, input: event.input as Record<string, unknown> }, ctx, typeof event.toolCallId === "string" ? event.toolCallId : undefined),
-	);
+	function probeSshDelegation(toolName: string): "claimed" | "none" | "failed" {
+		if (toolName !== "ssh_exec" && toolName !== "ssh_transfer") return "none";
+		let claims = 0;
+		try {
+			pi.events?.emit("pi-ssh:verdict-delegates:v1", { toolName, claim: () => { claims++; } });
+		} catch {
+			return "failed";
+		}
+		return claims === 0 ? "none" : claims === 1 ? "claimed" : "failed";
+	}
+
+	pi.events?.on("pi-verdict:ssh-authorize:v1", (data) => {
+		const request = data as { review: { toolName: "ssh_exec" | "ssh_transfer"; input: Record<string, unknown>; requiredReason?: string }; ctx: ExtensionContext; toolCallId: string; signal?: AbortSignal; claim: (decide: () => Promise<{ kind: "allow" } | { kind: "deny"; reason: string }>) => void };
+		if (state.userRules.mode === "off" || (subagentIdentity(request.ctx) && state.userRules.subagentGate === "off")) return;
+		request.claim(async () => {
+			const blocked = await gateCall(request.review, request.ctx, request.toolCallId, undefined, undefined, { requiredReason: request.review.requiredReason, signal: request.signal });
+			return blocked ? { kind: "deny", reason: blocked.reason } : { kind: "allow" };
+		});
+	});
+
+	pi.on("tool_call", (event, ctx) => {
+		const delegation = probeSshDelegation(event.toolName);
+		if (delegation === "failed") return { block: true, reason: "SSH authorization integration failed." };
+		if (delegation === "claimed") return undefined;
+		return gateCall({ toolName: event.toolName, input: event.input as Record<string, unknown> }, ctx, typeof event.toolCallId === "string" ? event.toolCallId : undefined);
+	});
 }

@@ -7,6 +7,8 @@
  */
 import { describe, test, expect, beforeAll, afterAll, afterEach } from "bun:test";
 import type { KeyEvent, UiNode } from "@oh-my-pi/pi-tui";
+import { renderBlock } from "@oh-my-pi/pi-tui/term/render";
+import { loadThemeSync } from "@oh-my-pi/pi-tui/theme/loader";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -270,12 +272,13 @@ type DialogFactory = (ui: typeof hostUi, theme: typeof fakeTheme, kb: undefined,
 
 /** Each ui.custom call replays the next key script against the real dialog and records its shown text; an exhausted script list presses Escape.
  *  `after` additionally records the text after each key. */
-function driveDialogs(h: Harness, scripts: string[][], rendered: string[], after?: string[]): void {
+function driveDialogs(h: Harness, scripts: string[][], rendered: string[], after?: string[], terminal?: string[]): void {
 	h.ctx.ui.custom = async (factory: DialogFactory) => {
 		const keys = scripts.shift() ?? ["\x1b"];
 		return new Promise((resolve) => {
 			const root = factory(hostUi, fakeTheme, undefined, resolve);
 			rendered.push(shownText(root));
+			terminal?.push(renderBlock(root, 120, { theme: loadThemeSync("dark"), height: 40 }).rows.join("\n"));
 			for (const k of keys) {
 				sendRaw(root, k);
 				after?.push(shownText(root));
@@ -7520,5 +7523,185 @@ describe("terminal control sequences (F13)", () => {
 		expect(sent).not.toContain("\\u001b");
 		expect(sent).not.toContain("\\u0007");
 		expect(sent).toContain("a\\tb[2Jcd");
+	});
+});
+
+describe("prepared SSH authorization", () => {
+	const DELEGATES = "pi-ssh:verdict-delegates:v1";
+	const AUTHORIZE = "pi-verdict:ssh-authorize:v1";
+	const command = {
+		toolName: "ssh_exec",
+		input: { host: "production", target: "deploy@example.com:2222", command: "systemctl status app", cwd: "/srv/app", sudo: false, async: false, timeoutSec: 30 },
+	};
+	const transfer = {
+		toolName: "ssh_transfer",
+		input: { host: "production", target: "deploy@example.com:2222", direction: "upload", localPath: "/proj/dist", remotePath: "/srv/app", files: 3, totalBytes: 1234, existing: 2 },
+		requiredReason: "uploads files",
+	};
+	const sudo = { ...command, input: { ...command.input, sudo: true }, requiredReason: "runs as root via sudo" };
+	const allow = { text: "<verdict>allow</verdict> safe" };
+	const ask = { text: "<verdict>ask</verdict> needs review" };
+	const deny = { text: "<verdict>deny</verdict> unsafe" };
+	type Decision = { kind: "allow" } | { kind: "deny"; reason: string };
+	const delegate = (h: Harness) => h.events.on(DELEGATES, (value: unknown) => {
+		if (typeof value === "object" && value !== null && "toolName" in value && "claim" in value && typeof value.claim === "function" && (value.toolName === "ssh_exec" || value.toolName === "ssh_transfer")) value.claim();
+	});
+	const claims = (h: Harness, review: unknown, signal?: AbortSignal): Array<() => Promise<Decision>> => {
+		const callbacks: Array<() => Promise<Decision>> = [];
+		h.events.emit(AUTHORIZE, { review, ctx: h.ctx, toolCallId: "ssh-1", signal, claim: (callback: () => Promise<Decision>) => callbacks.push(callback) });
+		return callbacks;
+	};
+	const review = async (h: Harness, action: unknown, signal?: AbortSignal) => {
+		const callbacks = claims(h, action, signal);
+		expect(callbacks).toHaveLength(1);
+		return callbacks[0]!();
+	};
+	const ruled = (names: string[], cfg: Parameters<typeof setConfig>[0] = {}): Harness => {
+		setConfig(cfg);
+		const file = path.join(TMP_AGENT, "config", "pi-verdict.json");
+		fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, "utf8")), tools: names }));
+		const h = makeHarness();
+		h.install();
+		return h;
+	};
+
+	test("generic hook delegates only claimed SSH calls; wrapper refuses unprepared clearance", async () => {
+		const h = session({});
+		h.responses = [allow];
+		expect(await toolCall(h, "ssh_exec", { host: "production", command: "ls" })).toBeUndefined();
+		expect(h.calls).toHaveLength(1);
+		delegate(h);
+		expect(await toolCall(h, "ssh_exec", { host: "production", command: "ls" })).toBeUndefined();
+		expect(await toolCall(h, "ssh_transfer", { host: "production" })).toBeUndefined();
+		expect(h.calls).toHaveLength(1);
+		const wrapped = await h.tools.execute_gated_tool.execute("wrapper", { tool: "ssh_exec", input: { host: "production", command: "ls" } }, undefined, undefined, h.ctx);
+		expect(wrapped.content[0].text).toContain("SSH authorization runs when the SSH tool executes; call it directly.");
+		expect(await review(h, command)).toEqual({ kind: "allow" });
+		expect(h.calls).toHaveLength(2);
+		await toolCall(h, "another_tool", {});
+		expect(h.calls).toHaveLength(3);
+	});
+
+	test("multiple capability claims or dispatch failure block rather than bypass the gate", async () => {
+		const h = session({});
+		delegate(h);
+		delegate(h);
+		expect(await toolCall(h, "ssh_exec", {})).toMatchObject({ block: true, reason: "SSH authorization integration failed." });
+		const broken = session({});
+		broken.events.on(DELEGATES, () => { throw new Error("bus failure"); });
+		expect(await toolCall(broken, "ssh_transfer", {})).toMatchObject({ block: true, reason: "SSH authorization integration failed." });
+	});
+
+	test("exact tool rule allows normal prepared command; classifier sees resolved target and sudo", async () => {
+		const h = ruled(["ssh_exec"]);
+		expect(await review(h, command)).toEqual({ kind: "allow" });
+		expect(h.calls).toHaveLength(0);
+		const classified = session({});
+		classified.responses = [deny];
+		expect((await review(classified, sudo)).kind).toBe("deny");
+		const message = JSON.stringify(classified.calls[0].messages);
+		for (const text of ["production", "deploy@example.com:2222", "systemctl status app", "/srv/app", "sudo"]) expect(message).toContain(text);
+	});
+
+	test("real command dialog shows the target and command; Escape denies without a fallback", async () => {
+		const h = session({});
+		h.responses = [ask];
+		const rendered: string[] = [];
+		const terminal: string[] = [];
+		driveDialogs(h, [[MENU.ESC]], rendered, undefined, terminal);
+		expect((await review(h, command)).kind).toBe("deny");
+		expect(rendered).toHaveLength(1);
+		for (const text of ["production", "deploy@example.com:2222", "systemctl status app", "/srv/app"]) expect(rendered[0]).toContain(text);
+		expect(terminal).toHaveLength(1);
+		const screen = terminal[0]!.replace(/\x1b\[[0-9;]*m/g, "");
+		for (const text of ["production", "deploy@example.com:2222", "systemctl status app"]) expect(screen).toContain(text);
+		expect(h.confirms).toBe(0);
+	});
+
+	test("mandatory transfer dialog shows the complete plan without a reusable choice", async () => {
+		const h = ruled(["ssh_transfer"]);
+		const rendered: string[] = [];
+		driveDialogs(h, [[MENU.ESC]], rendered);
+		expect((await review(h, transfer)).kind).toBe("deny");
+		expect(rendered).toHaveLength(1);
+		for (const text of ["production", "deploy@example.com:2222", "/proj/dist", "/srv/app", "3", "1234", "2", "uploads files"]) expect(rendered[0]).toContain(text);
+		expect(rendered[0]).not.toContain("don't ask again this session");
+		expect(h.confirms).toBe(0);
+	});
+
+	test("every mandatory operation requires a fresh answer despite tool rules or classifier allows", async () => {
+		for (const useRule of [true, false]) {
+			const h = useRule ? ruled(["ssh_exec", "ssh_transfer"]) : session({});
+			h.responses = [allow];
+			const rendered: string[] = [];
+			driveDialogs(h, [[MENU.ENTER], [MENU.ESC], [MENU.ENTER], [MENU.ESC], [MENU.ESC], [MENU.ESC]], rendered);
+			for (const action of [sudo, sudo, transfer, transfer, { ...transfer, requiredReason: "overwrites existing files" }, { ...transfer, requiredReason: "outside working directory" }]) {
+				const result = await review(h, action);
+				expect(result.kind).toBe(rendered.length === 1 || rendered.length === 3 ? "allow" : "deny");
+			}
+			expect(rendered).toHaveLength(6);
+			expect(h.calls).toHaveLength(useRule ? 0 : 6);
+		}
+	});
+
+	test("mandatory operations fail closed unattended, headless, and for automatic subagents", async () => {
+		for (const scenario of ["unattended", "headless", "subagent"] as const) {
+			const h = ruled(["ssh_exec"], scenario === "unattended" ? { mode: "unattended" } : scenario === "subagent" ? { subagentGate: "auto" } : {});
+			if (scenario === "headless") h.ctx.hasUI = false;
+			if (scenario === "subagent") { h.ctx.agent = { kind: "sub", id: "s", name: "scout" }; h.ctx.hasUI = false; }
+			expect(await review(h, sudo)).toEqual({ kind: "deny", reason: "SSH operation requires fresh human approval." });
+			expect(h.confirms).toBe(0);
+			expect(h.calls).toHaveLength(0);
+		}
+	});
+
+	test("off modes do not claim; switching off after a claim denies it", async () => {
+		const h = session({});
+		const pending = claims(h, command);
+		expect(pending).toHaveLength(1);
+		await h.commands.automode.handler("off", h.ctx);
+		expect(await pending[0]!()).toEqual({ kind: "deny", reason: "SSH authorization is no longer active." });
+		expect(claims(h, command)).toHaveLength(0);
+		const sub = session({ subagentGate: "off" });
+		sub.ctx.agent = { kind: "sub", id: "s", name: "scout" };
+		expect(claims(sub, command)).toHaveLength(0);
+	});
+
+	test("cancellation and rich-dialog dismissal deny without a second prompt", async () => {
+		const h = ruled(["ssh_exec"]);
+		const controller = new AbortController();
+		controller.abort();
+		expect((await review(h, command, controller.signal)).kind).toBe("deny");
+		const dismissed = session({});
+		dismissed.responses = [ask];
+		dismissed.ctx.ui.custom = async () => undefined;
+		expect((await review(dismissed, command)).kind).toBe("deny");
+		expect(dismissed.confirms).toBe(0);
+		const plain = ruled(["ssh_exec"]);
+		plain.confirmAnswer = false;
+		expect((await review(plain, sudo)).kind).toBe("deny");
+		expect(plain.confirmMsgs[0]).toContain("runs as root via sudo");
+	});
+
+	test("bridged mandatory timeout denies without a second model", async () => {
+		const root = session({ subagentGate: "normal", subagentAskTimeoutMs: 30, classifierFallbackModel: "mock/fb" });
+		await root.handlers.session_start({}, root.ctx);
+		const sub = makeHarness();
+		sub.install();
+		sub.ctx.agent = { kind: "sub", id: "s", name: "scout" };
+		sub.ctx.hasUI = false;
+		sub.findMap = { "mock/fb": { id: "fb-model" } };
+		sub.responses = [allow, allow];
+		root.ctx.ui.confirm = (_title: string, _message: string, opts?: { signal?: AbortSignal }) => {
+			const { promise, resolve } = Promise.withResolvers<boolean>();
+			opts?.signal?.addEventListener("abort", () => resolve(false), { once: true });
+			return promise;
+		};
+		try {
+			expect((await review(sub, sudo)).kind).toBe("deny");
+			expect(sub.calls).toHaveLength(1);
+		} finally {
+			await root.handlers.session_shutdown({}, root.ctx);
+		}
 	});
 });

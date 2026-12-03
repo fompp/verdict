@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/lang/zh-CN/
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-03
+
+### Added
+
+- Prepared SSH authorization with pi-ssh: decisions use the resolved Host and transfer plan, with fresh human approval for sudo commands and sensitive transfers.
+
 ## [2.0.0] - 2026-11-26
 
 - **BREAKING**: drops upstream Pi (@earendil-works) support and requires omp 19.2.1+; every dialog (settings menu, approval, code viewer, choice screens, rule progress) renders as omp pi-tui nodes in both the terminal and Tern; ANSI rendering and the Tern-only native gate are removed.
