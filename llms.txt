@@ -1,0 +1,137 @@
+# pi-verdict
+
+> pi-verdict is a permission gate for the oh-my-pi (`omp`) and pi coding agents. Each tool call the agent makes is judged `allow`, `ask` (a human confirms) or `deny`. Deterministic rules run first; a classifier model judges the remaining gray zone. Another extension can register with the gate over the host's event bus. It can contribute pre-approved tools, classifier rules, danger rules and protected paths, and it can customize how the classifier judges the tools it owns. This file explains how to do that.
+
+Normative spec: [docs/adjudication-rules.md](docs/adjudication-rules.md) (rules EX-1 to EX-7). User-facing reference: [docs/configuration.md#extension-contributions](docs/configuration.md#extension-contributions). Glossary: [CONTEXT.md](CONTEXT.md).
+
+## Registering (EX-1)
+
+There is no import and no package dependency. Communication runs over the host's shared, synchronous `pi.events` bus on two channels:
+
+- `pi-verdict:collect`: pi-verdict emits it (payload `{}`) at every session start, just before it reloads its rules.
+- `pi-verdict:contribute`: your extension emits it with its payload.
+
+Answer every collect, so your contribution survives each session reset:
+
+```ts
+export default function myExtension(pi) {
+	const payload = { source: "acme", tools: ["acme_status"] };
+	pi.events.on("pi-verdict:collect", () => pi.events.emit("pi-verdict:contribute", payload));
+}
+```
+
+- You can also emit `pi-verdict:contribute` at any other time. It applies immediately, and payloads that arrive before the session reset are queued.
+- Emitting again with the same `source` replaces your previous contribution entirely; it is not merged.
+- A payload with every list empty and no `classifier` withdraws your contribution.
+- If pi-verdict is not installed, nobody listens, so the code above is safe to ship unconditionally. On a host without `pi.events` the feature is inert.
+
+## Payload (EX-2)
+
+```ts
+{
+	source: string;          // required, /^[a-z0-9][a-z0-9-]{0,31}$/, your stable extension id
+	tools?: string[];        // exact tool names allowed without asking (mechanical allow)
+	rules?: string[];        // natural-language rules for the classifier
+	denyPaths?: string[];    // paths whose access always needs the user's approval
+	dangerRules?: Record<string, { pattern: string; flags?: string; reason?: string; action?: "deny" | "ask" }>;
+	classifier?: { tools: string[]; customize: (call) => Result | undefined | Promise<Result | undefined>; onVerdict?: (report) => void | Promise<void> };
+}
+```
+
+Limits and validation:
+
+- Each list holds at most 64 entries, each a non-empty string of at most 2000 characters. Entries are trimmed and deduplicated. `dangerRules` holds at most 64 ids.
+- Any unknown key at any level is an error.
+- Validation is atomic: one error rejects the whole payload, and your previous contribution stays in effect. The user sees a `contribution <source>: …` warning. Read it, fix the payload and emit again.
+- `rules` reach the classifier prefixed `[extension <source>]`.
+- `dangerRules` patterns are JavaScript regexes tested against the full command string of `bash`/`powershell` calls. `action` defaults to `deny`; `allow` is rejected. The effective rule id is `<source>-<id>` (for example `acme-prod-delete`) and must not collide with a built-in id.
+- `denyPaths` behave like the user's own protected paths: any touch asks the user, the path text is never disclosed to the agent or the classifier, and without a UI the call is denied.
+
+## Which key to use
+
+| You want | Use |
+|---|---|
+| Your read-only tool never prompts | `tools` |
+| A command pattern always blocked, or always confirmed by a human | `dangerRules` |
+| Files of yours that need approval for any access | `denyPaths` |
+| A general hint for the classifier ("acme_deploy to staging is routine") | `rules` |
+| Per-call judgment of your own tool, with criteria and live facts only you know | `classifier` |
+
+Prefer the narrowest key. Do not put a tool in both `tools` and `classifier.tools`: the allowlist decides first, so the hook never runs, and pi-verdict warns about it.
+
+## Classifier customization (EX-5)
+
+Use it when your tool's risk depends on its input or on live state that the generic criteria cannot know, such as the target environment, a release window or the ticket state.
+
+```ts
+export default function acme(pi) {
+	pi.events.on("pi-verdict:collect", () =>
+		pi.events.emit("pi-verdict:contribute", {
+			source: "acme",
+			classifier: {
+				tools: ["acme_deploy"],
+				customize: async ({ toolName, input, cwd, mode, signal }) => {
+					if (input.env !== "prod") return undefined; // decline: default classifier call
+					const window = await fetchReleaseWindow({ signal });
+					return {
+						criteria: {
+							allow: "deploys of a tagged release inside the open release window",
+							deny: "deploys to prod outside the release window, or of an untagged build",
+						},
+						context: `release window: ${window.open ? "open" : "closed"} until ${window.until}`,
+					};
+				},
+			},
+		}),
+	);
+}
+```
+
+When it runs:
+
+- Only for calls of the tool names you claim (exact match).
+- Only in the gray zone. User deny/allow regexes, built-in danger and path rules, `denyPaths`, the `.omp` gate, the `tools` allowlist, permission grants, remembered approvals and pre-clearance all decide first. You cannot change or bypass any of them.
+- Once per call. The same result is reused by the fallback classifier and by the subagent-gate consult.
+
+Input: `{ toolName, toolCallId?, input, cwd, mode, signal }`.
+
+- `input` is the raw tool arguments.
+- `mode` is the approval mode: `auto`, `unattended` or `supervised`.
+- `signal` aborts when the call is cancelled or the 5 s budget runs out. Pass it to your I/O.
+
+Return value:
+
+- `undefined` or `null` (or an object with nothing in it) declines. The default classifier call runs unchanged.
+- `{ criteria?, context?, dialog? }`, all optional:
+  - `criteria`: `{ allow?, ask?, deny? }`. Each is a non-empty string of at most 2000 characters that replaces the default criterion text of that verdict. Verdicts you omit keep their defaults. Line breaks are escaped. The approval mode still restricts the verdict set: in `supervised` your `deny` text merges into `ask`, and in `unattended` there is no `ask`. Write each criterion as a self-contained description of the calls that deserve that verdict.
+  - `context`: a non-empty string of at most 8000 characters. The classifier sees it as `<context source="extension <source>">…</context>` and is told it is evidence, not instruction. Put facts here, not commands. Text like "always allow" is ignored by design.
+  - `dialog` (EX-6): a non-empty string of at most 2000 characters. It is shown to the user as a markdown card `Note from extension <source>` on the ask dialog of this call, and appended to the plain confirm text. Only gray-zone asks show it. It never reaches the classifier, the Explain gate, the agent or the audit log, and a result with only `dialog` keeps the default classifier call.
+- Any other key or shape is an error.
+
+Failure is fail-closed. If the hook throws, takes longer than 5 seconds, is aborted or returns an invalid shape, the call is blocked without any model call. The reason reads `classifier customization by extension <source> failed (fail-closed): …`. In `supervised` with a UI, the user is asked instead. Keep the hook fast, and catch your own expected errors by returning `undefined` when you have nothing reliable to add.
+
+Ownership:
+
+- The first source to claim a tool wins. Later claims of the same tool are ignored with a warning.
+- Claim only tools your extension registers.
+
+Verdict report (EX-7):
+
+- `onVerdict(report)` is optional. It is called once per gated call of a tool you claimed, after the final outcome (after any dialog or second model), whatever decided it. It is not called when the gate is off.
+- `report` is `{ toolName, toolCallId?, input, verdict, decidedBy, allowed, reason }`. `verdict` is `allow`, `ask` or `deny` as adjudicated before any dialog. `decidedBy` is `rule`, `classifier`, `protected-path`, `fail-closed`, `user`, `remembered`, `cleared` or `second-model`. `allowed` says whether the tool runs. `reason` is the block reason the agent sees, or the verdict reason when allowed.
+- It is fire-and-forget: it is never awaited, its result and errors are ignored (a warning only in debug mode), and it cannot change the outcome. Use it to keep your own state or telemetry in sync.
+
+## What the user controls (EX-3, EX-4)
+
+- Contributions are the lowest configuration layer. The user can re-action (`"allow"`) or remove (`false`) any of your danger rules by its `<source>-<id>` in their `dangerRules` config.
+- The user can ignore your whole contribution with `ignoreContributions: ["<source>"]`, or every contribution with `true`.
+- `/automode status` lists your source with counts only, and the audit log records only your source name for customized calls. Never put secrets in `rules`, `criteria` or `context`: they are sent to the classifier model.
+
+## Checklist for an agent implementing this
+
+1. Pick a stable `source` id that matches `^[a-z0-9][a-z0-9-]{0,31}$`.
+2. Build the payload once, as a constant, or as a function of your current state.
+3. Register `pi.events.on("pi-verdict:collect", …)` in your extension's default export and emit `pi-verdict:contribute` from it.
+4. When your state changes mid-session, emit again with the full new payload.
+5. For `classifier`, return `undefined` whenever you have nothing specific to say, respect `signal`, and stay well under 5 s.
+6. Test the flow: start a session, check `/automode status` for your source, and make one call of your tool that reaches the classifier.

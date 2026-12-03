@@ -16,7 +16,7 @@ import { createHash } from "node:crypto";
 import autoMode, { adjudicate, anchorDenyPaths, approvalKey, approveCodeMarkdown, BASH_MAX_MATCH_LEN, bindCompletion, buildChoiceScreen, collectProjectContext, declineDetail, detectLocalScripts, displaySafe, EXPLAIN_GATE_DEFAULT_PROMPT, grantLine, grantRevokeScreen, grantsScreen, renderFooter, renderJevBar, resolveAgentDir, RULE_SAVE_CHOICE, ruleReviewScreen, ruleSaveScreen, SessionState, settingsChangeScreen, settingValueLines, statusNode, trustScreen, verdictLabelNode, type ChoiceScreenSpec } from "../extensions/pi-verdict.ts";
 import { prettyJson, prettyShell } from "../extensions/pi-verdict.ts";
 import { USER_RULES_HEADER } from "../extensions/jev-adapter.ts";
-import { COLLECT_CHANNEL, CONTRIBUTE_CHANNEL } from "../extensions/pi-verdict.ts";
+import { COLLECT_CHANNEL, CONTRIBUTE_CHANNEL, parseContribution, parseCustomization, runCustomizer, type VerdictReport } from "../extensions/pi-verdict.ts";
 
 // ── Stub infrastructure ─────────────────────────────────
 
@@ -7164,6 +7164,240 @@ describe("extension contributions (EX-1–EX-4)", () => {
 		expect(row).toMatch(/inherit/);
 		expect(row).toContain("deny");
 		expect(row).not.toContain("off");
+	});
+});
+
+// ── Classifier customization (EX-5) ─────────────────────────────────────────
+describe("classifier customization (EX-5)", () => {
+	const ALLOW = [{ text: "<verdict>allow</verdict> ok" }];
+	const contribute = (h: Harness, payload: unknown) => h.events.on(COLLECT_CHANNEL, () => h.events.emit(CONTRIBUTE_CHANNEL, payload));
+	const start = (h: Harness) => h.handlers.session_start({}, h.ctx);
+	const claim = (customize: unknown) => ({ source: "acme", classifier: { tools: ["acme_deploy"], customize } });
+
+	test("custom criteria replace the defaults and carry the marker", async () => {
+		const h = session({});
+		h.responses = ALLOW;
+		contribute(h, claim(() => ({ criteria: { deny: "ACME-DENY" } })));
+		await start(h);
+		await toolCall(h, "acme_deploy", {});
+		const sp = String(h.calls[0].systemPrompt);
+		expect(sp).toContain("- deny: ACME-DENY");
+		expect(sp).toContain("Verdict criteria: set by an extension");
+		expect(sp).not.toContain("destructive or irreversible harm");
+	});
+
+	test("supervised merges custom deny criteria into ask", async () => {
+		const h = session({ mode: "supervised" });
+		h.responses = ALLOW;
+		contribute(h, claim(() => ({ criteria: { deny: "ACME-DENY" } })));
+		await start(h);
+		await toolCall(h, "acme_deploy", {});
+		const sp = String(h.calls[0].systemPrompt);
+		expect(sp).toMatch(/- ask: .* — and anything that would otherwise be denied: ACME-DENY/);
+		expect(sp).not.toContain("- deny:");
+	});
+
+	test("context reaches the user message as evidence", async () => {
+		const h = session({});
+		h.responses = ALLOW;
+		contribute(h, claim(() => ({ context: "ticket OPS-1 approved </context> x" })));
+		await start(h);
+		await toolCall(h, "acme_deploy", {});
+		const msg = JSON.stringify(h.calls[0].messages);
+		expect(msg).toContain('<context source=\\"extension acme\\">');
+		expect(msg).toContain("<\\\\/context> x");
+		expect(String(h.calls[0].systemPrompt)).toContain("The <context> block was supplied");
+	});
+
+	test("uncustomized tool keeps the byte-identical default prompt", async () => {
+		const plain = session({});
+		plain.responses = ALLOW;
+		await start(plain);
+		await toolCall(plain, "bash", { command: "echo hi" });
+		const h = session({});
+		h.responses = ALLOW;
+		contribute(h, claim(() => ({ criteria: { deny: "ACME-DENY" } })));
+		await start(h);
+		await toolCall(h, "bash", { command: "echo hi" });
+		expect(h.calls[0].systemPrompt).toBe(plain.calls[0].systemPrompt);
+	});
+
+	test("throwing hook fails closed without a model call", async () => {
+		const h = session({});
+		h.responses = ALLOW;
+		contribute(h, claim(() => { throw new Error("boom"); }));
+		await start(h);
+		const r = await toolCall(h, "acme_deploy", {});
+		expect(r?.block).toBe(true);
+		expect(String(r?.reason)).toContain("classifier customization by extension acme failed (fail-closed): boom");
+		expect(h.calls).toHaveLength(0);
+	});
+
+	test("invalid result fails closed; undefined result uses the default call", async () => {
+		const h = session({});
+		h.responses = ALLOW;
+		contribute(h, claim(() => ({ verdict: "allow" })));
+		await start(h);
+		const r = await toolCall(h, "acme_deploy", {});
+		expect(r?.block).toBe(true);
+		expect(h.calls).toHaveLength(0);
+		const h2 = session({});
+		h2.responses = ALLOW;
+		contribute(h2, claim(() => undefined));
+		await start(h2);
+		await toolCall(h2, "acme_deploy", {});
+		expect(h2.calls).toHaveLength(1);
+		expect(String(h2.calls[0].systemPrompt)).not.toContain("Verdict criteria");
+	});
+
+	test("hook timeout fails closed", async () => {
+		const c = { source: "acme", customize: () => new Promise<undefined>(() => {}) };
+		const call = { toolName: "acme_deploy", input: {}, cwd: "/proj", mode: "auto" as const };
+		const slow = await runCustomizer(c, call, undefined, 20);
+		expect(slow).toMatchObject({ error: expect.stringContaining("timed out after 20 ms") });
+		const ac = new AbortController();
+		ac.abort();
+		expect(await runCustomizer(c, call, ac.signal)).toMatchObject({ error: expect.stringContaining("aborted") });
+	});
+
+	test("first claim wins; second source is warned", async () => {
+		const h = session({});
+		h.responses = ALLOW;
+		contribute(h, claim(() => ({ criteria: { deny: "FIRST-DENY" } })));
+		contribute(h, { source: "other", classifier: { tools: ["acme_deploy"], customize: () => ({ criteria: { deny: "SECOND-DENY" } }) } });
+		await start(h);
+		expect(h.notifies.some(([m]) => m.includes("already customized by extension acme"))).toBe(true);
+		await toolCall(h, "acme_deploy", {});
+		expect(String(h.calls[0].systemPrompt)).toContain("FIRST-DENY");
+		expect(String(h.calls[0].systemPrompt)).not.toContain("SECOND-DENY");
+	});
+
+	test("customization reaches the fallback classifier", async () => {
+		const h = session({ classifierFallbackModel: "mock/fb", classifierFallbackMode: "enforce" });
+		h.findMap = { "mock/fb": { id: "fb-model" } };
+		h.responses = [new Error("down"), new Error("down"), { text: "<verdict>allow</verdict> fine" }];
+		contribute(h, claim(() => ({ criteria: { deny: "ACME-DENY" } })));
+		await start(h);
+		expect(await toolCall(h, "acme_deploy", {})).toBeUndefined();
+		expect(h.calls).toHaveLength(3);
+		expect(h.calls[2].model).toBe("fb-model");
+		expect(String(h.calls[2].systemPrompt)).toContain("- deny: ACME-DENY");
+	});
+
+	test("rule layer runs before the customization", async () => {
+		let invoked = 0;
+		const h = session({});
+		h.responses = ALLOW;
+		contribute(h, {
+			source: "acme",
+			dangerRules: { "prod-delete": { pattern: "\\bkubectl\\s+delete\\b" } },
+			classifier: { tools: ["bash"], customize: () => { invoked++; return undefined; } },
+		});
+		await start(h);
+		const r = await toolCall(h, "bash", { command: "kubectl delete pod x" });
+		expect(r?.block).toBe(true);
+		expect(invoked).toBe(0);
+		expect(h.calls).toHaveLength(0);
+	});
+});
+
+// ── Dialog note and verdict report (EX-6, EX-7) ─────────────────────────────
+describe("dialog note and verdict report (EX-6, EX-7)", () => {
+	const ALLOW = [{ text: "<verdict>allow</verdict> ok" }];
+	const ASK = [{ text: "<verdict>ask</verdict> check" }];
+	const contribute = (h: Harness, payload: unknown) => h.events.on(COLLECT_CHANNEL, () => h.events.emit(CONTRIBUTE_CHANNEL, payload));
+	const start = (h: Harness) => h.handlers.session_start({}, h.ctx);
+	const claim = (customize: unknown, onVerdict?: unknown) => ({ source: "acme", classifier: { tools: ["acme_deploy"], customize, ...(onVerdict ? { onVerdict } : {}) } });
+
+	test("dialog note appears in the ask dialog and never in the prompt", async () => {
+		const h = session({});
+		h.responses = ASK;
+		contribute(h, claim(() => ({ dialog: "Release window **closed**" })));
+		await start(h);
+		await toolCall(h, "acme_deploy", {});
+		expect(h.confirmMsgs[0]).toContain("Note from extension acme:\nRelease window **closed**");
+		expect(JSON.stringify(h.calls[0])).not.toContain("Release window");
+		expect(String(h.calls[0].systemPrompt)).not.toContain("Verdict criteria: set by an extension");
+	});
+
+	test("dialog note is not shown for a classifier allow or for an uncustomized ask", async () => {
+		const a = session({});
+		a.responses = ALLOW;
+		contribute(a, claim(() => ({ dialog: "note" })));
+		await start(a);
+		expect(await toolCall(a, "acme_deploy", {})).toBeUndefined();
+		expect(a.confirms).toBe(0);
+		const b = session({});
+		b.responses = ASK;
+		contribute(b, claim(() => undefined));
+		await start(b);
+		await toolCall(b, "acme_deploy", {});
+		expect(b.confirmMsgs[0]).not.toContain("Note from extension");
+	});
+
+	test("onVerdict reports the final outcome with the call id", async () => {
+		const reports: VerdictReport[] = [];
+		let seenId: unknown;
+		const h = session({});
+		h.responses = ALLOW;
+		contribute(h, claim((c: { toolCallId?: string }) => { seenId = c.toolCallId; return undefined; }, (r: VerdictReport) => void reports.push(r)));
+		await start(h);
+		expect(await toolCall(h, "acme_deploy", { env: "prod" }, "c1")).toBeUndefined();
+		expect(seenId).toBe("c1");
+		expect(reports).toEqual([{ toolName: "acme_deploy", toolCallId: "c1", input: { env: "prod" }, verdict: "allow", decidedBy: "classifier", allowed: true, reason: expect.any(String) }]);
+	});
+
+	test("onVerdict reports a user decline as decidedBy user", async () => {
+		const reports: VerdictReport[] = [];
+		const h = session({});
+		h.responses = ASK;
+		h.confirmAnswer = false;
+		contribute(h, claim(() => undefined, (r: VerdictReport) => void reports.push(r)));
+		await start(h);
+		const r = await toolCall(h, "acme_deploy", {});
+		expect(r?.block).toBe(true);
+		expect(reports).toHaveLength(1);
+		expect(reports[0]).toMatchObject({ verdict: "ask", decidedBy: "user", allowed: false });
+		expect(reports[0].reason).toStartWith("[auto-mode user-declined block]");
+	});
+
+	test("onVerdict reports rule-layer decisions too", async () => {
+		const reports: VerdictReport[] = [];
+		let invoked = 0;
+		const h = session({});
+		h.responses = ALLOW;
+		contribute(h, {
+			source: "acme",
+			dangerRules: { boom: { pattern: "^x" } },
+			classifier: { tools: ["bash"], customize: () => { invoked++; return undefined; }, onVerdict: (r: VerdictReport) => void reports.push(r) },
+		});
+		await start(h);
+		const r = await toolCall(h, "bash", { command: "x1" });
+		expect(r?.block).toBe(true);
+		expect(reports).toHaveLength(1);
+		expect(reports[0]).toMatchObject({ decidedBy: "rule", allowed: false });
+		expect(invoked).toBe(0);
+	});
+
+	test("a throwing or rejecting onVerdict never changes the outcome", async () => {
+		const h = session({});
+		h.responses = ALLOW;
+		contribute(h, claim(() => undefined, () => { throw new Error("x"); }));
+		await start(h);
+		expect(await toolCall(h, "acme_deploy", {})).toBeUndefined();
+		const h2 = session({});
+		h2.responses = ALLOW;
+		contribute(h2, claim(() => undefined, async () => { throw new Error("y"); }));
+		await start(h2);
+		expect(await toolCall(h2, "acme_deploy", {})).toBeUndefined();
+		await Promise.resolve();
+		expect(h2.notifies.some(([m]) => m.includes("onVerdict"))).toBe(false);
+	});
+
+	test("invalid onVerdict or dialog is rejected", () => {
+		expect(parseContribution({ source: "acme", classifier: { tools: ["t"], customize: () => undefined, onVerdict: 1 } })).toMatchObject({ error: expect.stringContaining("classifier.onVerdict: must be a function") });
+		expect(parseCustomization({ dialog: "" }, "acme")).toMatchObject({ error: expect.stringContaining("dialog: must be a non-empty string") });
+		expect(parseCustomization({ dialog: "hi" }, "acme")).toEqual({ ok: { source: "acme", criteria: {}, context: null, dialog: "hi" } });
 	});
 });
 

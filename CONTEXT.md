@@ -357,6 +357,21 @@ Rules: [CF-5](docs/adjudication-rules.md#cf-5-session-scope)
 The tools, classifier rules, custom danger rules and `denyPaths` that another extension offers to the gate over the extension event bus; applied as the lowest configuration layer and identified by its source name.
 Rules: [EX-1](docs/adjudication-rules.md#ex-1-protocol), [EX-3](docs/adjudication-rules.md#ex-3-layering-and-opt-out)
 
+**Classifier customization**:
+The adjustment of the classifier call that a contributing extension supplies for the tool names it claims: replacement verdict criteria and added context for gray calls of those tools.
+_Avoid_: custom verdict, custom judge
+Rules: [EX-5](docs/adjudication-rules.md#ex-5-classifier-customization)
+
+**Dialog note**:
+Text a contributing extension adds to the ask dialog of a gray call of a tool it claimed; shown to the user only.
+_Avoid_: custom dialog, dialog text
+Rules: [EX-6](docs/adjudication-rules.md#ex-6-dialog-note)
+
+**Verdict report**:
+The final outcome of a gated call of a claimed tool, delivered back to the claiming extension after the decision.
+_Avoid_: verdict notification (notifications are the user-facing toasts), verdict callback
+Rules: [EX-7](docs/adjudication-rules.md#ex-7-verdict-report)
+
 **Project trust**:
 The user's recorded decision whether a project's config may be applied.
 Rules: [CF-3](docs/adjudication-rules.md#cf-3-project-discovery-and-trust)

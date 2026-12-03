@@ -125,7 +125,7 @@ Example with every key at its built-in default (the `allow`, `deny` and `denyPat
 
 ## Extension contributions
 
-Another extension can offer rules to the gate through the host's event bus (`pi.events`); an installed extension is trusted code, so contributions apply without a prompt, as the lowest config layer ([EX-1–EX-4](adjudication-rules.md#ex-extension-contributions)). pi-verdict emits `pi-verdict:collect` at every session start; the contributor answers with `pi-verdict:contribute`. Contributions can also be emitted later (they apply immediately), and re-emitting a `source` replaces its previous contribution (an empty one withdraws it).
+Another extension can offer rules to the gate through the host's event bus (`pi.events`); an installed extension is trusted code, so contributions apply without a prompt, as the lowest config layer ([EX-1–EX-5](adjudication-rules.md#ex-extension-contributions)). pi-verdict emits `pi-verdict:collect` at every session start; the contributor answers with `pi-verdict:contribute`. Contributions can also be emitted later (they apply immediately), and re-emitting a `source` replaces its previous contribution (an empty one withdraws it). A step-by-step guide for extension authors (and their coding agents) is in [`llms.txt`](../llms.txt).
 
 ```ts
 export default function (pi) {
@@ -136,6 +136,20 @@ export default function (pi) {
 
 - `source`: `^[a-z0-9][a-z0-9-]{0,31}$`. Lists: at most 64 entries of at most 2000 characters. `rules` reach the classifier as `[extension acme] …`. `dangerRules` values are `{pattern, flags?, reason?, action?}` with `action` `deny` (default) or `ask`; the effective id is `<source>-<id>` (here `acme-prod-delete`) and cannot equal a built-in id. An invalid payload is rejected whole and reported as a warning (at session start, or immediately for a payload emitted later).
 - You stay in control: `dangerRules: {"acme-prod-delete": "allow"}` (or `false`) in your config re-actions or removes one rule; `ignoreContributions: ["acme"]` (or `true`) ignores a source (or all). `/automode status` lists each source with counts only (never path text). Path tiers (`pathRules`) are fixed and cannot be contributed.
+- **Classifier customization** ([EX-5](adjudication-rules.md#ex-5-classifier-customization)): `classifier: {tools: ["acme_deploy"], customize}` claims exact tool names. For a call of a claimed tool that reaches the classifier (the gray zone: no rule, gate, `tools` entry, grant or remembered approval decided it), pi-verdict calls `customize({toolName, input, cwd, mode, signal})` once. It returns `{criteria?: {allow?, ask?, deny?}, context?}` or `undefined` (default classifier call). `criteria` replaces the default criterion text per verdict (at most 2000 characters each; the approval mode still restricts the verdict set and merges the texts); `context` (at most 8000 characters) reaches the classifier as an evidence-only `<context source="extension acme">` block. The model, the verdict format, fail-closed, thresholds, the fallback cascade and the dialog stay the same. A hook that throws, takes more than 5 s, or returns any other shape blocks the call (fail-closed; `supervised` with a UI asks instead). The first source to claim a tool wins; a claimed tool that is also in `tools` never reaches the classifier, so its hook never runs (warned).
+- **Dialog note and verdict report** ([EX-6](adjudication-rules.md#ex-6-dialog-note), [EX-7](adjudication-rules.md#ex-7-verdict-report)): `customize()` may also return `dialog` (at most 2000 characters), shown to you on that call's ask dialog as `Note from extension acme` (never sent to the classifier or the agent). `classifier.onVerdict(report)` is an optional fire-and-forget callback that receives `{toolName, toolCallId?, input, verdict, decidedBy, allowed, reason}` for every gated call of a claimed tool; it cannot change the outcome.
+
+```ts
+pi.events.on("pi-verdict:collect", () => pi.events.emit("pi-verdict:contribute", {
+	source: "acme",
+	classifier: {
+		tools: ["acme_deploy"],
+		customize: ({ input }) => input.env === "prod"
+			? { criteria: { deny: "deploys to prod outside the release window" }, context: `release window: ${releaseWindow()}` }
+			: undefined,
+	},
+}));
+```
 
 ## Why no built-in command allowlist?
 

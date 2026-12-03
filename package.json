@@ -1,6 +1,6 @@
 {
 	"name": "@frapetti-dev/pi-verdict",
-	"version": "2.1.0",
+	"version": "2.2.0",
 	"description": "A minimal permission gate for omp in the style of Claude Code's auto mode",
 	"author": "frapetti-dev (https://github.com/frapetti-dev)",
 	"type": "module",
@@ -9,6 +9,7 @@
 		"extensions/pi-verdict.ts",
 		"extensions/jev-adapter.ts",
 		"README.md",
+		"llms.txt",
 		"LICENSE"
 	],
 	"keywords": [

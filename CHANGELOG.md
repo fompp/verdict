@@ -7,11 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/lang/zh-CN/
 
 ## [Unreleased]
 
-## [2.1.0] - 2026-12-03
+## [2.2.0] - 2026-12-03
 
 ### Added
 
 - Prepared SSH authorization with pi-ssh: decisions use the resolved Host and transfer plan, with fresh human approval for sudo commands and sensitive transfers.
+
+## [2.1.0] - 2026-12-03
+
+### Added
+
+- **Classifier customization** ([EX-5](docs/adjudication-rules.md#ex-5-classifier-customization)): a contribution may carry `classifier: {tools, customize}` to claim exact tool names; for gray-zone calls of those tools (after the rule layer, gates, `tools` allowlist, grants and remembered approvals) `customize({toolName, input, cwd, mode, signal})` returns `{criteria?, context?}`. `criteria` replaces the default `allow`/`ask`/`deny` criterion text per verdict (the approval mode's restriction merges them as before, the system prompt gains the `Verdict criteria: set by an extension` line, and the jev adapter applies the same criteria); `context` reaches the classifier as an evidence-only `<context>` block of the user message. The verdict prefix contract, fail-closed, confidence floor, mode thresholds, cascade and presentation are unchanged, and the fallback classifier and the subagent consult reuse the customization. A hook that throws, times out (5 s), is aborted or returns an invalid shape fails the call closed without a model call (supervised with a UI: an ask); the first claim of a tool wins and a later one is warned about; `/automode status` counts customized tools; the audit record names the source (`customization`). Existing payloads are unaffected; a payload with only `classifier` no longer counts as empty for withdrawal.
+- **Dialog note and verdict report** ([EX-6](docs/adjudication-rules.md#ex-6-dialog-note), [EX-7](docs/adjudication-rules.md#ex-7-verdict-report)): a classifier customization result may carry `dialog` (a non-empty string of at most 2000 characters), shown on that call's ask dialog as a markdown card `Note from extension <source>` and appended to the plain confirm fallback; it applies only to gray-zone asks whose hook ran and never reaches the classifier, the Explain gate, the agent or the audit log (a result with only `dialog` keeps the default classifier call). The `classifier` key also accepts an optional `onVerdict(report)`, called fire-and-forget once per gated call of a claimed tool after the final outcome with `{toolName, toolCallId?, input, verdict, decidedBy, allowed, reason}` (not called when the gate is off; failures are ignored, with a warning in debug mode only; it cannot change the outcome). `customize()` now also receives `toolCallId?`.
+- `llms.txt` (shipped in the package): a guide for extension authors and their coding agents on registering with the gate over `pi-verdict:collect` / `pi-verdict:contribute`, the payload keys and limits (EX-2), which key to use, classifier customization (EX-5) and what the user keeps under control (EX-3, EX-4); linked from `README.md` and `docs/configuration.md`.
 
 ## [2.0.0] - 2026-11-26
 
