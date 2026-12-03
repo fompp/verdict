@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/lang/zh-CN/
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-03
+
 ### Added
 
 - **Classifier customization** ([EX-5](docs/adjudication-rules.md#ex-5-classifier-customization)): a contribution may carry `classifier: {tools, customize}` to claim exact tool names; for gray-zone calls of those tools (after the rule layer, gates, `tools` allowlist, grants and remembered approvals) `customize({toolName, input, cwd, mode, signal})` returns `{criteria?, context?}`. `criteria` replaces the default `allow`/`ask`/`deny` criterion text per verdict (the approval mode's restriction merges them as before, the system prompt gains the `Verdict criteria: set by an extension` line, and the jev adapter applies the same criteria); `context` reaches the classifier as an evidence-only `<context>` block of the user message. The verdict prefix contract, fail-closed, confidence floor, mode thresholds, cascade and presentation are unchanged, and the fallback classifier and the subagent consult reuse the customization. A hook that throws, times out (5 s), is aborted or returns an invalid shape fails the call closed without a model call (supervised with a UI: an ask); the first claim of a tool wins and a later one is warned about; `/automode status` counts customized tools; the audit record names the source (`customization`). Existing payloads are unaffected; a payload with only `classifier` no longer counts as empty for withdrawal.
