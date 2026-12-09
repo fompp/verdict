@@ -14,6 +14,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { createHash } from "node:crypto";
 import autoMode, { adjudicate, anchorDenyPaths, approvalKey, approveCodeMarkdown, BASH_MAX_MATCH_LEN, bindCompletion, buildChoiceScreen, collectProjectContext, declineDetail, detectLocalScripts, displaySafe, EXPLAIN_GATE_DEFAULT_PROMPT, grantLine, grantRevokeScreen, grantsScreen, renderFooter, renderJevBar, resolveAgentDir, RULE_SAVE_CHOICE, ruleReviewScreen, ruleSaveScreen, SessionState, settingsChangeScreen, settingValueLines, statusNode, trustScreen, verdictLabelNode, type ChoiceScreenSpec } from "../extensions/verdict.ts";
+import { migrateLegacyFiles, prettyJson, prettyShell } from "../extensions/verdict.ts";
 import { USER_RULES_HEADER } from "../extensions/jev-adapter.ts";
 import { COLLECT_CHANNEL, CONTRIBUTE_CHANNEL, parseContribution, parseCustomization, runCustomizer, type VerdictReport } from "../extensions/verdict.ts";
 
@@ -4887,6 +4888,7 @@ describe("omp model roles", () => {
 	});
 
 	test("a judge-kind OpenRouter jev model on the judge role (invisible to ctx.models.resolve) is found in the registry and called over the openrouter decisions endpoint with its own id", async () => {
+		const saved = { fetch: globalThis.fetch, key: process.env.OPENROUTER_API_KEY, transport: process.env.VERDICT_JEV_TRANSPORT, url: process.env.VERDICT_JEV_URL };
 		const restore = (name: string, v: string | undefined) => (v === undefined ? delete process.env[name] : (process.env[name] = v));
 		const seen: Array<{ url: string; auth: string; body: any }> = [];
 		globalThis.fetch = (async (url: string, init: any) => {
@@ -4894,6 +4896,8 @@ describe("omp model roles", () => {
 			return new Response(JSON.stringify({ answers: { verdict: { type: "choice", choice: "allow", confidence: 0.9, probabilities: { allow: 0.9, ask: 0.08, deny: 0.02 } } } }));
 		}) as typeof fetch;
 		process.env.OPENROUTER_API_KEY = "or-test-key";
+		process.env.VERDICT_JEV_TRANSPORT = "typesafe"; // selects only the adapter's own model; an openrouter-decisions model keeps its transport
+		delete process.env.VERDICT_JEV_URL;
 		try {
 			const h = rolesSession({}, { judge: "openrouter/typesafe/jev-1.14" }, { ompRegistry: true });
 			h.findMap = { "openrouter/typesafe/jev-1.14": { id: "typesafe/jev-1.14", provider: "openrouter", api: "openrouter-decisions", kind: "judge" } };
@@ -4907,6 +4911,8 @@ describe("omp model roles", () => {
 		} finally {
 			globalThis.fetch = saved.fetch;
 			restore("OPENROUTER_API_KEY", saved.key);
+			restore("VERDICT_JEV_TRANSPORT", saved.transport);
+			restore("VERDICT_JEV_URL", saved.url);
 		}
 	});
 
@@ -7766,11 +7772,18 @@ describe("jev reason parsing (F9)", () => {
 	});
 });
 
+// ── VERDICT_JEV_URL warning (F11) ──
 describe("jev endpoint override warning (F11)", () => {
+	test("session_start warns once when VERDICT_JEV_URL is rejected", async () => {
+		const saved = process.env.VERDICT_JEV_URL;
+		process.env.VERDICT_JEV_URL = "http://proxy.example/d";
 		try {
 			const h = session({});
 			await h.handlers.session_start({}, h.ctx);
+			expect(h.notifies.filter(([m, l]) => m.includes("VERDICT_JEV_URL ignored") && l === "warning").length).toBeGreaterThan(0);
 		} finally {
+			if (saved === undefined) delete process.env.VERDICT_JEV_URL;
+			else process.env.VERDICT_JEV_URL = saved;
 		}
 	});
 });

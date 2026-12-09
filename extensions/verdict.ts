@@ -662,6 +662,11 @@ function findProjectConfig(cwd: string, agentDir: string): string | null {
 	let dir = path.resolve(cwd);
 	for (;;) {
 		if (stops.some((s) => samePath(s, dir))) return null;
+		for (const name of ["verdict.json", "pi-verdict.json"]) {
+			// Project overrides live in users' repos (possibly committed): the legacy name stays readable, never renamed.
+			const candidate = path.join(dir, dot, name);
+			if (fs.existsSync(candidate)) return candidate;
+		}
 		const parent = path.dirname(dir);
 		if (parent === dir) return null;
 		dir = parent;
@@ -1871,10 +1876,14 @@ function ompTouches(toolName: string, input: Record<string, unknown>, cwd: strin
 }
 
 /** The verdict files the gate itself owns (PP-10): a project override `<.pi|.omp>/verdict.json` anywhere, and below the agent dir the user config, the trust store, the session overrides and the audit logs. */
+const GATE_FILE_IN_PROJECT = /(?:^|[\\/])\.(?:pi|omp)[\\/](?:pi-)?verdict\.json$/i;
 /** The same files as a bare word inside a raw command string (`cat verdict.json`); lookalikes such as `verdict.test.ts` do not match. */
+const GATE_FILE_IN_COMMAND = /(?<![\w.-])(?:pi-)?verdict(?:-trust)?\.json\b|(?<![\w.-])(?:pi-)?verdict-sessions\b/;
 
 /** Every touch of a gate-owned file by the call (PP-10), in the same shape as `ompTouches`; scope tools are checked on their own target only. */
 function gateFileTouches(toolName: string, input: Record<string, unknown>, cwd: string): { forms: string[]; bareWord: boolean } {
+	const legacy = ["pi-verdict.json", "pi-verdict-trust.json", "pi-verdict-sessions"].map((n) => path.join(agentDirPath(), "config", n));
+	const bases = [userConfigPath(), trustStorePath(), sessionConfigDir(), path.join(agentDirPath(), "verdicts"), ...legacy].flatMap(baseForms);
 	const forms: string[] = [];
 	for (const candidate of denyPathCandidates(toolName, input, cwd)) {
 		for (const form of denyPathForms(candidate, cwd)) {
