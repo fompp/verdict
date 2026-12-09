@@ -618,6 +618,27 @@ function userConfigPath(): string {
 	return path.join(agentDirPath(), "config", "verdict.json");
 }
 
+/** Moves the pre-rename user files (`pi-verdict*` under `<agentDir>/config`) to their `verdict*` names; the new name wins when both exist. Returns warnings for files that could not be moved (left in place, not loaded). */
+export function migrateLegacyFiles(agentDir: string): string[] {
+	const dir = path.join(agentDir, "config");
+	const warnings: string[] = [];
+	for (const [from, to] of [["pi-verdict.json", "verdict.json"], ["pi-verdict-trust.json", "verdict-trust.json"], ["pi-verdict-sessions", "verdict-sessions"]] as const) {
+		const oldPath = path.join(dir, from);
+		const newPath = path.join(dir, to);
+		if (fs.existsSync(newPath) || !fs.existsSync(oldPath)) continue;
+		try {
+			fs.renameSync(oldPath, newPath);
+		} catch {
+			try {
+				fs.cpSync(oldPath, newPath, { recursive: true });
+			} catch (err) {
+				warnings.push(`verdict: could not migrate ${oldPath} to ${newPath} (${err instanceof Error ? err.message : String(err)}) — rename it manually; it is not loaded`);
+			}
+		}
+	}
+	return warnings;
+}
+
 /** [verdict local patch: project overrides] project dir name mirrors the host tree: ~/.omp/agent → ".omp", ~/.pi/agent → ".pi" */
 function projectDotDir(agentDir: string): string {
 	const d = path.basename(path.dirname(agentDir));
@@ -7208,6 +7229,7 @@ export function writeOmpConfig(file: string, raw: Record<string, unknown>, yaml:
 }
 
 export default function autoMode(pi: ExtensionAPI, deps: AutoModeDeps = {}) {
+	const migrationWarnings = migrateLegacyFiles(agentDirPath());
 	pi.registerFlag("verdict-mode", { description: "Session approval mode: auto|unattended|supervised|off", type: "string" });
 	pi.registerFlag("auto-mode-model", { description: "Classifier model as provider/id[:thinking] (pi --model syntax; default: inherit session model)", type: "string" });
 	pi.registerFlag("auto-mode-debug", { description: "Notify every verdict incl. allows, with shadow-cache annotation", type: "boolean", default: false });
@@ -7434,6 +7456,7 @@ export default function autoMode(pi: ExtensionAPI, deps: AutoModeDeps = {}) {
 		if (report.skipped.length > 0) {
 			ctx.ui.notify(`verdict: skipped ${report.skipped.length} invalid config value(s) in config (${userConfigPath()}${report.project?.applied ? ` + ${report.project.path}` : ""}): ${report.skipped.join(", ")}`, "warning");
 		}
+		for (const w of migrationWarnings.splice(0)) ctx.ui.notify(w, "error");
 		if (report.shortcutWarning) ctx.ui.notify(`verdict: ${report.shortcutWarning}`, "warning");
 	}
 

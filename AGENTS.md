@@ -78,9 +78,9 @@ No `build`, `lint`, or `format` script exists and no eslint/prettier/biome confi
 
 ## Runtime/Tooling Preferences
 
-- **Bun** is the package manager and test runner (`bun.lock` committed). **TypeScript** (`tsc`) for typechecking only. Node 24 is used only in `publish.yml` for `npm pack/publish`.
+- **Bun** is the package manager and test runner (`bun.lock` committed). **TypeScript** (`tsc`) for typechecking only. Node 22 is used only in `publish.yml` for `npm pack/publish`.
 - Zero runtime dependencies; the pi package is an optional peer dep. Don't add runtime deps without a strong reason.
-- Published to npmjs.com as `@fompp/verdict` (trusted publishing).
+- Published to GitHub Packages (`https://npm.pkg.github.com`, scope `@fompp`).
 - CI (`ci.yml`): `bun install --frozen-lockfile` → `bun run typecheck` → `bun test`. Publish (`publish.yml`, on GitHub Release): tag must equal `v` + `package.json` version and HEAD must be the tag commit, then typecheck + test + publish.
 - Dev workstation is Windows; `PI_CODING_AGENT_DIR` and home-relative fixtures must work cross-platform (Windows path separators are handled in code).
 
@@ -140,7 +140,7 @@ Spawn a sub-instance that loads only the repo copy, against a throwaway agent di
 ## Release
 
 - Sequence: `chore(release): bump version` commit (bump `package.json` version; keep `bun.lock` in sync) + annotated tag `vX.Y.Z` + GitHub Release. `gh release` commands are blocked by the built-in `gh-release` danger rule, so the user runs them from their own terminal.
-- Publishing is automated: Release published → `.github/workflows/publish.yml` (tag/version double-check + typecheck + tests + publish to npmjs.com).
+- Publishing is automated: Release published → `.github/workflows/publish.yml` (tag/version double-check + typecheck + tests + publish to GitHub Package Registry).
 
 ## Git & Workflow Conventions
 

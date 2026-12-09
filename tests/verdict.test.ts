@@ -7510,6 +7510,7 @@ describe("gate-owned files (F3)", () => {
 	});
 
 	test("a command naming the trust store or session overrides asks (PP-10)", async () => {
+		for (const command of ["cat verdict-trust.json", "rm -f x/verdict-sessions/s1.json", "cat .pi/pi-verdict.json", "cat .pi/verdict.json"]) {
 			const h = session({});
 			h.ctx.hasUI = false;
 			const r = await toolCall(h, "bash", { command });
@@ -7519,6 +7520,37 @@ describe("gate-owned files (F3)", () => {
 		const h = session({});
 		h.responses = [{ text: "<verdict>allow</verdict> ok" }];
 		expect(await toolCall(h, "bash", { command: "bun test tests/verdict.test.ts" })).toBeUndefined();
+	});
+
+	test("legacy pi-verdict files under the agent config dir are still gate-owned (PP-10)", async () => {
+		const h = session({});
+		h.ctx.hasUI = false;
+		const r = await toolCall(h, "read", { path: path.join(TMP_AGENT, "config", "pi-verdict-trust.json") });
+		expect(r?.block).toBe(true);
+		expect(String(r?.reason)).toContain("verdict config, trust, session or audit file");
+	});
+
+	test("migrateLegacyFiles moves legacy files, keeps content, and never overwrites an existing new file", () => {
+		const agent = fs.mkdtempSync(path.join(os.tmpdir(), "verdict-mig-"));
+		try {
+			const cfg = path.join(agent, "config");
+			fs.mkdirSync(path.join(cfg, "pi-verdict-sessions"), { recursive: true });
+			fs.writeFileSync(path.join(cfg, "pi-verdict.json"), '{"deny":["x"]}');
+			fs.writeFileSync(path.join(cfg, "pi-verdict-trust.json"), '{"trusted":[]}');
+			fs.writeFileSync(path.join(cfg, "pi-verdict-sessions", "a.json"), "{}");
+			expect(migrateLegacyFiles(agent)).toEqual([]);
+			expect(fs.readFileSync(path.join(cfg, "verdict.json"), "utf8")).toBe('{"deny":["x"]}');
+			expect(fs.readFileSync(path.join(cfg, "verdict-trust.json"), "utf8")).toBe('{"trusted":[]}');
+			expect(fs.existsSync(path.join(cfg, "verdict-sessions", "a.json"))).toBe(true);
+			expect(fs.readdirSync(cfg).sort()).toEqual(["verdict-sessions", "verdict-trust.json", "verdict.json"]);
+
+			fs.writeFileSync(path.join(cfg, "pi-verdict.json"), '{"deny":["old"]}');
+			expect(migrateLegacyFiles(agent)).toEqual([]);
+			expect(fs.readFileSync(path.join(cfg, "verdict.json"), "utf8")).toBe('{"deny":["x"]}');
+			expect(fs.existsSync(path.join(cfg, "pi-verdict.json"))).toBe(true);
+		} finally {
+			fs.rmSync(agent, { recursive: true, force: true });
+		}
 	});
 
 	test("write to a project override file asks, even though it sits inside the workspace (PP-10)", async () => {

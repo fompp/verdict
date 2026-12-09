@@ -38,7 +38,7 @@
 	"homepage": "https://github.com/fompp/verdict#readme",
 	"bugs": "https://github.com/fompp/verdict/issues",
 	"license": "MIT",
-	"publishConfig": { "access": "public" },
+	"publishConfig": { "registry": "https://npm.pkg.github.com" },
 	"pi": {
 		"extensions": [
 			"./extensions"

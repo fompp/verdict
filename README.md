@@ -41,10 +41,17 @@ Full statement in [docs/security-principles.md](docs/security-principles.md); th
 
 ## Quick start
 
-Published on npmjs.com as `@fompp/verdict`.
+Published on the GitHub Package Registry as `@fompp/verdict` (not npmjs.com). GitHub Packages requires an authenticated npm client even for public packages, so first point the scope at it and supply a token with `read:packages` — add to `~/.npmrc`:
+
+```
+@fompp:registry=https://npm.pkg.github.com
+//npm.pkg.github.com/:_authToken=${GITHUB_TOKEN}
+```
+
+(`GITHUB_TOKEN` here is a personal access token — classic or fine-grained with `read:packages` — exported in your shell, or hardcode it in `~/.npmrc` instead of the env-var form.)
 
 ```bash
-# install from npm (requires omp 19.2.1+):
+# install from GitHub Packages (requires omp 19.2.1+):
 omp plugin install npm:@fompp/verdict
 
 # or directly from a checkout — try it once
