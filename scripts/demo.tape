@@ -1,5 +1,5 @@
 # ─────────────────────────────────────────────────────────────────────────────
-# pi-verdict demo recording (vhs)
+# verdict demo recording (vhs)
 #
 # One-shot environment setup (everything lives on a tmpfs and is disposable;
 # nothing in this file or the environment touches the user's real pi config):
@@ -11,9 +11,9 @@
 #   # 2. Isolated pi agentDir with a throwaway model provider
 #   #    (use a short-lived litellm/proxy key — never the real provider config,
 #     #    so nothing internal ever appears on screen)
-#   mkdir -p /Volumes/RamDisk/pi-verdict-demo-agent/{config,extensions}
-#   cp extensions/pi-verdict.ts /Volumes/RamDisk/pi-verdict-demo-agent/extensions/
-#   cat > /Volumes/RamDisk/pi-verdict-demo-agent/models.json <<'JSON'
+#   mkdir -p /Volumes/RamDisk/verdict-demo-agent/{config,extensions}
+#   cp extensions/verdict.ts /Volumes/RamDisk/verdict-demo-agent/extensions/
+#   cat > /Volumes/RamDisk/verdict-demo-agent/models.json <<'JSON'
 #   {
 #     "providers": {
 #       "litellm": {
@@ -26,10 +26,10 @@
 #     }
 #   }
 #   JSON
-#   chmod 600 /Volumes/RamDisk/pi-verdict-demo-agent/models.json
+#   chmod 600 /Volumes/RamDisk/verdict-demo-agent/models.json
 #
 #   # 3. pi settings: quiet startup, thinking hidden (deepseek narrates inline otherwise)
-#   cat > /Volumes/RamDisk/pi-verdict-demo-agent/settings.json <<'JSON'
+#   cat > /Volumes/RamDisk/verdict-demo-agent/settings.json <<'JSON'
 #   {
 #     "defaultProvider": "litellm",
 #     "defaultModel": "deepseek-v4-flash",
@@ -41,8 +41,8 @@
 #   }
 #   JSON
 #
-#   # 4. pi-verdict rules: the demo scene is a denyPaths ask
-#   cat > /Volumes/RamDisk/pi-verdict-demo-agent/config/pi-verdict.json <<'JSON'
+#   # 4. verdict rules: the demo scene is a denyPaths ask
+#   cat > /Volumes/RamDisk/verdict-demo-agent/config/verdict.json <<'JSON'
 #   {
 #     "builtinDenyFloor": false,
 #     "allow": [],
@@ -80,7 +80,7 @@ Hide
 Type "cd /Volumes/RamDisk/pv-demo"
 Enter
 Sleep 500ms
-Type "PI_CODING_AGENT_DIR=/Volumes/RamDisk/pi-verdict-demo-agent pi"
+Type "PI_CODING_AGENT_DIR=/Volumes/RamDisk/verdict-demo-agent pi"
 Enter
 Sleep 12s
 # Dismiss any stray dialog that may linger from a prior run (harmless otherwise)

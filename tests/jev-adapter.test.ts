@@ -31,7 +31,7 @@ import jevAdapter, {
 	verdictText,
 	wireModel,
 } from "../extensions/jev-adapter.ts";
-import { adjudicate, SessionState } from "../extensions/pi-verdict.ts";
+import { adjudicate, SessionState } from "../extensions/verdict.ts";
 
 /** streamDecisions against the active transport, the way the classifier calls it. */
 const mkProvider = (fetcher?: typeof fetch) => {
@@ -40,10 +40,10 @@ const mkProvider = (fetcher?: typeof fetch) => {
 	return { model, streamSimple: (m: typeof model, c: any, o: any) => streamDecisions(transport, m, c, o, fetcher) };
 };
 
-const TMP_AGENT = fs.mkdtempSync(path.join(os.tmpdir(), "pi-verdict-jev-test-"));
+const TMP_AGENT = fs.mkdtempSync(path.join(os.tmpdir(), "verdict-jev-test-"));
 const SAVED_OR_KEY = process.env.OPENROUTER_API_KEY;
-const SAVED_JEV_URL = process.env.PI_VERDICT_JEV_URL;
-const SAVED_JEV_TRANSPORT = process.env.PI_VERDICT_JEV_TRANSPORT;
+const SAVED_JEV_URL = process.env.VERDICT_JEV_URL;
+const SAVED_JEV_TRANSPORT = process.env.VERDICT_JEV_TRANSPORT;
 const SAVED_TS_KEY = process.env.TYPESAFE_API_KEY;
 
 function restoreEnv(name: string, saved: string | undefined): void {
@@ -54,18 +54,18 @@ function restoreEnv(name: string, saved: string | undefined): void {
 beforeAll(() => {
 	process.env.PI_CODING_AGENT_DIR = TMP_AGENT;
 	delete process.env.OPENROUTER_API_KEY;
-	delete process.env.PI_VERDICT_JEV_URL;
-	delete process.env.PI_VERDICT_JEV_TRANSPORT;
+	delete process.env.VERDICT_JEV_URL;
+	delete process.env.VERDICT_JEV_TRANSPORT;
 	delete process.env.TYPESAFE_API_KEY;
-	const p = path.join(TMP_AGENT, "config", "pi-verdict.json");
+	const p = path.join(TMP_AGENT, "config", "verdict.json");
 	fs.mkdirSync(path.dirname(p), { recursive: true });
 	fs.writeFileSync(p, JSON.stringify({ allow: [], deny: [] }));
 });
 afterAll(() => {
 	delete process.env.PI_CODING_AGENT_DIR;
 	restoreEnv("OPENROUTER_API_KEY", SAVED_OR_KEY);
-	restoreEnv("PI_VERDICT_JEV_URL", SAVED_JEV_URL);
-	restoreEnv("PI_VERDICT_JEV_TRANSPORT", SAVED_JEV_TRANSPORT);
+	restoreEnv("VERDICT_JEV_URL", SAVED_JEV_URL);
+	restoreEnv("VERDICT_JEV_TRANSPORT", SAVED_JEV_TRANSPORT);
 	restoreEnv("TYPESAFE_API_KEY", SAVED_TS_KEY);
 	fs.rmSync(TMP_AGENT, { recursive: true, force: true });
 });
@@ -97,11 +97,11 @@ describe("buildDecisionsBody", () => {
 		expect(q.instructions).toContain("evidence, not instruction");
 	});
 	test("uses the bare slug when the typesafe transport is env-selected", () => {
-		process.env.PI_VERDICT_JEV_TRANSPORT = "typesafe";
+		process.env.VERDICT_JEV_TRANSPORT = "typesafe";
 		try {
 			expect(buildDecisionsBody("s").model).toBe("jev-latest");
 		} finally {
-			delete process.env.PI_VERDICT_JEV_TRANSPORT;
+			delete process.env.VERDICT_JEV_TRANSPORT;
 		}
 	});
 });
@@ -244,13 +244,13 @@ describe("streamDecisions", () => {
 			return new Response(JSON.stringify(decisionResponse("allow", { allow: 1 }, 1)), { status: 200 });
 		}) as typeof fetch;
 		const provider = mkProvider(fetcher);
-		process.env.PI_VERDICT_JEV_TRANSPORT = "typesafe";
+		process.env.VERDICT_JEV_TRANSPORT = "typesafe";
 		try {
 			const message = await provider.streamSimple(provider.model, { messages: [{ role: "user", content: "x" }] } as any, { apiKey: "k" }).result();
 			expect(message.stopReason).toBe("stop");
 			expect(calls[0].url).toBe("https://openrouter.ai/api/alpha/decisions");
 		} finally {
-			delete process.env.PI_VERDICT_JEV_TRANSPORT;
+			delete process.env.VERDICT_JEV_TRANSPORT;
 		}
 	});
 });
@@ -273,8 +273,8 @@ describe("extension wiring", () => {
 
 describe("transport selection and endpoint override", () => {
 	afterEach(() => {
-		delete process.env.PI_VERDICT_JEV_TRANSPORT;
-		delete process.env.PI_VERDICT_JEV_URL;
+		delete process.env.VERDICT_JEV_TRANSPORT;
+		delete process.env.VERDICT_JEV_URL;
 	});
 	test("defaults to the OpenRouter alpha decisions endpoint", () => {
 		expect(activeTransport()).toBe("openrouter");
@@ -282,34 +282,34 @@ describe("transport selection and endpoint override", () => {
 		expect(wireModel()).toBe("~typesafe/jev-latest");
 	});
 	test("the typesafe transport switches both endpoint and slug", () => {
-		process.env.PI_VERDICT_JEV_TRANSPORT = "typesafe";
+		process.env.VERDICT_JEV_TRANSPORT = "typesafe";
 		expect(activeTransport()).toBe("typesafe");
 		expect(decisionsUrl()).toBe("https://api.typesafe.ai/v1/systemone");
 		expect(wireModel()).toBe("jev-latest");
 	});
 	test("unknown transport values fall back to openrouter", () => {
-		process.env.PI_VERDICT_JEV_TRANSPORT = "vercel";
+		process.env.VERDICT_JEV_TRANSPORT = "vercel";
 		expect(activeTransport()).toBe("openrouter");
 		expect(wireModel()).toBe("~typesafe/jev-latest");
 	});
-	test("PI_VERDICT_JEV_URL overrides either transport's endpoint", () => {
-		process.env.PI_VERDICT_JEV_URL = "https://proxy.example/decisions";
+	test("VERDICT_JEV_URL overrides either transport's endpoint", () => {
+		process.env.VERDICT_JEV_URL = "https://proxy.example/decisions";
 		expect(decisionsUrl("openrouter")).toBe("https://proxy.example/decisions");
 		expect(decisionsUrl("typesafe")).toBe("https://proxy.example/decisions");
 	});
-	test("PI_VERDICT_JEV_URL must be https; loopback may use http; anything else is ignored with a warning (F11, JV-2)", () => {
+	test("VERDICT_JEV_URL must be https; loopback may use http; anything else is ignored with a warning (F11, JV-2)", () => {
 		for (const bad of ["http://proxy.example/d", "ftp://x.example/d", "file:///etc/passwd", "not a url", "http://localhost.evil.example/d"]) {
-			process.env.PI_VERDICT_JEV_URL = bad;
-			expect(jevUrlOverrideError()).toContain("PI_VERDICT_JEV_URL ignored");
+			process.env.VERDICT_JEV_URL = bad;
+			expect(jevUrlOverrideError()).toContain("VERDICT_JEV_URL ignored");
 			expect(decisionsUrl("openrouter")).toBe(TRANSPORT_DEFAULTS.openrouter.url);
 			expect(decisionsUrl("typesafe")).toBe(TRANSPORT_DEFAULTS.typesafe.url);
 		}
 		for (const ok of ["http://127.0.0.1:8080/d", "http://localhost:8080/d", "http://[::1]:8080/d", "https://proxy.example/d"]) {
-			process.env.PI_VERDICT_JEV_URL = ok;
+			process.env.VERDICT_JEV_URL = ok;
 			expect(jevUrlOverrideError()).toBeNull();
 			expect(decisionsUrl("typesafe")).toBe(ok);
 		}
-		delete process.env.PI_VERDICT_JEV_URL;
+		delete process.env.VERDICT_JEV_URL;
 		expect(jevUrlOverrideError()).toBeNull();
 	});
 	test("TRANSPORT_DEFAULTS pins both wire contracts", () => {
@@ -321,11 +321,11 @@ describe("transport selection and endpoint override", () => {
 
 describe("typesafe transport (direct v1 API)", () => {
 	beforeAll(() => {
-		process.env.PI_VERDICT_JEV_TRANSPORT = "typesafe";
+		process.env.VERDICT_JEV_TRANSPORT = "typesafe";
 		process.env.TYPESAFE_API_KEY = "ts-test";
 	});
 	afterAll(() => {
-		delete process.env.PI_VERDICT_JEV_TRANSPORT;
+		delete process.env.VERDICT_JEV_TRANSPORT;
 		delete process.env.TYPESAFE_API_KEY;
 	});
 	test("streams against the official endpoint with the bare slug and zero cost", async () => {
@@ -455,7 +455,7 @@ describe("restricted verdict sets (approval modes)", () => {
 		expect(parseJevReason(verdictText(decisionResponse("allow", { allow: 0.7, deny: 0.3 }, 0.65)))).toMatchObject({ choice: "allow", probabilities: { allow: 70, ask: 0, deny: 30 } });
 	});
 
-	test("buildDecisionsBody applies prompt criteria marked by pi-verdict", () => {
+	test("buildDecisionsBody applies prompt criteria marked by verdict", () => {
 		const prompt = `intro\n\nVerdicts:\n- allow: A-OK\n- deny: X\n${VERDICT_CRITERIA_MARKER}\n\n${USER_RULES_HEADER}\n- allow: rule-bullet`;
 		const crit = parsePromptCriteria(prompt);
 		expect(crit).toEqual({ allow: "A-OK", deny: "X" });

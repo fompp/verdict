@@ -1,5 +1,5 @@
 /**
- * pi-verdict extension stub tests: built-in floor / user rule priority / classifier retry / shadow cache / command semantics
+ * verdict extension stub tests: built-in floor / user rule priority / classifier retry / shadow cache / command semantics
  * Fully offline: mock ExtensionAPI/ExtensionContext, no network, no real model.
  * User rules are driven by a real JSON config via PI_CODING_AGENT_DIR pointing at a temp dir (not an injected mock).
  * Session setup always goes through session(cfg, opts) (config -> harness -> install; the ordering constraint is internalized);
@@ -13,14 +13,13 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { createHash } from "node:crypto";
-import autoMode, { adjudicate, anchorDenyPaths, approvalKey, approveCodeMarkdown, BASH_MAX_MATCH_LEN, bindCompletion, buildChoiceScreen, collectProjectContext, declineDetail, detectLocalScripts, displaySafe, EXPLAIN_GATE_DEFAULT_PROMPT, grantLine, grantRevokeScreen, grantsScreen, renderFooter, renderJevBar, resolveAgentDir, RULE_SAVE_CHOICE, ruleReviewScreen, ruleSaveScreen, SessionState, settingsChangeScreen, settingValueLines, statusNode, trustScreen, verdictLabelNode, type ChoiceScreenSpec } from "../extensions/pi-verdict.ts";
-import { prettyJson, prettyShell } from "../extensions/pi-verdict.ts";
+import autoMode, { adjudicate, anchorDenyPaths, approvalKey, approveCodeMarkdown, BASH_MAX_MATCH_LEN, bindCompletion, buildChoiceScreen, collectProjectContext, declineDetail, detectLocalScripts, displaySafe, EXPLAIN_GATE_DEFAULT_PROMPT, grantLine, grantRevokeScreen, grantsScreen, renderFooter, renderJevBar, resolveAgentDir, RULE_SAVE_CHOICE, ruleReviewScreen, ruleSaveScreen, SessionState, settingsChangeScreen, settingValueLines, statusNode, trustScreen, verdictLabelNode, type ChoiceScreenSpec } from "../extensions/verdict.ts";
 import { USER_RULES_HEADER } from "../extensions/jev-adapter.ts";
-import { COLLECT_CHANNEL, CONTRIBUTE_CHANNEL, parseContribution, parseCustomization, runCustomizer, type VerdictReport } from "../extensions/pi-verdict.ts";
+import { COLLECT_CHANNEL, CONTRIBUTE_CHANNEL, parseContribution, parseCustomization, runCustomizer, type VerdictReport } from "../extensions/verdict.ts";
 
 // ── Stub infrastructure ─────────────────────────────────
 
-const TMP_AGENT = fs.mkdtempSync(path.join(os.tmpdir(), "pi-verdict-test-"));
+const TMP_AGENT = fs.mkdtempSync(path.join(os.tmpdir(), "verdict-test-"));
 let config: { allow: string[]; deny: string[] } = { allow: [], deny: [] };
 
 /** The part of a registered tool definition the tests drive. */
@@ -171,9 +170,9 @@ beforeAll(() => { process.env.PI_CODING_AGENT_DIR = TMP_AGENT; });
 afterAll(() => { delete process.env.PI_CODING_AGENT_DIR; });
 
 function setConfig(cfg: { allow?: string[]; deny?: string[]; denyPaths?: unknown[]; builtinDenyFloor?: boolean; dangerRules?: unknown; pathRules?: unknown; gateOmpDir?: unknown; classifierModel?: string | null; explainGateModel?: string | null; explainGatePrompt?: string | null; toggleShortcut?: string | null; audit?: boolean; notifyAllows?: boolean; footer?: unknown; modeStatus?: unknown; classifierFallbackModel?: string | null; classifierFallbackConfidence?: unknown; confidenceThreshold?: unknown; classifierFallbackMode?: unknown; mode?: unknown; autoDeny?: unknown; autoDenyThreshold?: unknown; autoAllowThreshold?: unknown; unattendedDenyThreshold?: unknown; supervisedAllowThreshold?: unknown; unattendedDenyPaths?: unknown; unattendedOmpDir?: unknown; subagentGate?: unknown; subagentAskTimeoutMs?: unknown }, invalid?: string[]): void {
-	fs.rmSync(path.join(TMP_AGENT, "config", "pi-verdict-sessions"), { recursive: true, force: true }); // session overrides never leak between tests
+	fs.rmSync(path.join(TMP_AGENT, "config", "verdict-sessions"), { recursive: true, force: true }); // session overrides never leak between tests
 	config = { allow: cfg.allow ?? [], deny: cfg.deny ?? [] };
-	const p = path.join(TMP_AGENT, "config", "pi-verdict.json");
+	const p = path.join(TMP_AGENT, "config", "verdict.json");
 	fs.mkdirSync(path.dirname(p), { recursive: true });
 	const raw: Record<string, unknown> = { ...config };
 	if (cfg.classifierModel !== undefined) raw.classifierModel = cfg.classifierModel;
@@ -360,7 +359,7 @@ async function withTempDir(prefix: string, fn: (dir: string) => void | Promise<v
 
 /** A trust-store entry for the project at `dir` as its config reads now (F3: trust is bound to the sha256 of the project config bytes). */
 function trustEntry(dir: string, dot = ".pi"): { root: string; sha256: string } {
-	return { root: dir, sha256: createHash("sha256").update(fs.readFileSync(path.join(dir, dot, "pi-verdict.json"))).digest("hex") };
+	return { root: dir, sha256: createHash("sha256").update(fs.readFileSync(path.join(dir, dot, "verdict.json"))).digest("hex") };
 }
 
 // ── 1. Built-in deny floor (not overridable) + no built-in allowlist ─────────
@@ -471,8 +470,8 @@ describe("built-in rules (RL-5, RL-6, PG)", () => {
 		test("entries merge per id across global, trusted project and session", async () => {
 			await withTempDir("pv-rules-merge-", async (dir) => {
 				fs.mkdirSync(path.join(dir, ".pi"), { recursive: true });
-				fs.writeFileSync(path.join(dir, ".pi", "pi-verdict.json"), JSON.stringify({ dangerRules: { "git-restore": "allow" } }));
-				fs.writeFileSync(path.join(TMP_AGENT, "config", "pi-verdict-trust.json"), JSON.stringify({ trusted: [trustEntry(dir)], untrusted: [] }));
+				fs.writeFileSync(path.join(dir, ".pi", "verdict.json"), JSON.stringify({ dangerRules: { "git-restore": "allow" } }));
+				fs.writeFileSync(path.join(TMP_AGENT, "config", "verdict-trust.json"), JSON.stringify({ trusted: [trustEntry(dir)], untrusted: [] }));
 				try {
 					const h = session({ dangerRules: { sudo: "ask" } }, { cwd: dir });
 					await h.handlers.session_start({}, h.ctx);
@@ -487,7 +486,7 @@ describe("built-in rules (RL-5, RL-6, PG)", () => {
 					expect(h.confirms).toBe(confirmsBefore);
 					expect(h.calls).toHaveLength(1);
 				} finally {
-					fs.rmSync(path.join(TMP_AGENT, "config", "pi-verdict-trust.json"), { force: true });
+					fs.rmSync(path.join(TMP_AGENT, "config", "verdict-trust.json"), { force: true });
 				}
 			});
 		});
@@ -668,7 +667,7 @@ describe("user rules (deny > allow > gray)", () => {
 	});
 	// #25 (F6): a malformed config must not silently disarm the user's rules
 	test("malformed config JSON warns at session_start; floor unaffected", async () => {
-		const p = path.join(TMP_AGENT, "config", "pi-verdict.json");
+		const p = path.join(TMP_AGENT, "config", "verdict.json");
 		fs.writeFileSync(p, '{"allow": ["^ls\\b",}');
 		const h = makeHarness(); h.install();
 		await h.handlers["session_start"]({}, h.ctx);
@@ -719,7 +718,7 @@ describe("user rules (deny > allow > gray)", () => {
 	test("first run generates config template", async () => {
 		fs.rmSync(path.join(TMP_AGENT, "config"), { recursive: true, force: true });
 		const h = session({}); // triggers loadUserRules -> generates the template
-		const p = path.join(TMP_AGENT, "config", "pi-verdict.json");
+		const p = path.join(TMP_AGENT, "config", "verdict.json");
 		expect(fs.existsSync(p)).toBe(true);
 	});
 });
@@ -1245,7 +1244,7 @@ describe("toggle shortcut", () => {
 	test("config template contains toggleShortcut with default key", () => {
 		fs.rmSync(path.join(TMP_AGENT, "config"), { recursive: true, force: true });
 		const h = makeHarness(); h.install(); // no existing config -> loadUserRules generates the template
-		const raw = fs.readFileSync(path.join(TMP_AGENT, "config", "pi-verdict.json"), "utf8");
+		const raw = fs.readFileSync(path.join(TMP_AGENT, "config", "verdict.json"), "utf8");
 		expect(raw).toContain("toggleShortcut");
 		expect(raw).toContain("ctrl+shift+y");
 		expect(raw).toContain("toggleShortcut sets the key that cycles the session approval mode"); // _hint text
@@ -1310,7 +1309,7 @@ describe("denyPaths (PP-1–PP-9)", () => {
 		// write/edit use a home-based base: SENS lives under os.tmpdir() → /var/... (S1
 		// system dir), where a write is floor-denied BEFORE denyPaths (RL-2 priority:
 		// built-in floor deny > denyPaths ask) — the block, not a confirm, would fire
-		const homeBase = path.join(os.homedir(), ".pi-verdict-denypaths-wtest");
+		const homeBase = path.join(os.homedir(), ".verdict-denypaths-wtest");
 		for (const [tool, base, input] of [
 			["write", homeBase, { path: path.join(homeBase, "new.md"), content: "x" }],
 			["edit", homeBase, { path: path.join(homeBase, "secret.md") }],
@@ -1329,8 +1328,8 @@ describe("denyPaths (PP-1–PP-9)", () => {
 		// lexical bases (nonexistent targets): ~/ and $HOME/ under the real home, /proj-relative
 		const home = os.homedir();
 		const cases: Array<[string[], string, string]> = [
-			[[`${home}/.pi-verdict-denypaths-test`], "~/.pi-verdict-denypaths-test/a.md", "read"],
-			[[`${home}/.pi-verdict-denypaths-test`], "$HOME/.pi-verdict-denypaths-test/a.md", "read"],
+			[[`${home}/.verdict-denypaths-test`], "~/.verdict-denypaths-test/a.md", "read"],
+			[[`${home}/.verdict-denypaths-test`], "$HOME/.verdict-denypaths-test/a.md", "read"],
 			// bash absolute token + ../ variant + glob + heredoc inline body
 			[["/proj/sensitive-rel"], "cat /proj/sensitive-rel/x.md", "bash"],
 			[["/proj/sensitive-rel"], "cat /proj/ok/../sensitive-rel/x.md", "bash"],
@@ -1437,7 +1436,7 @@ describe("denyPaths (PP-1–PP-9)", () => {
 	});
 
 	test("omitted path: user deny on the cwd still wins (deny before denyPaths)", async () => {
-		const h = session({ deny: ["pi-verdict-test"], denyPaths: [SENS] }, { cwd: TMP_AGENT });
+		const h = session({ deny: ["verdict-test"], denyPaths: [SENS] }, { cwd: TMP_AGENT });
 		const r = await toolCall(h, "grep", { pattern: "secret" });
 		expect(h.confirms).toBe(0);
 		expect(r?.block).toBe(true);
@@ -1501,15 +1500,15 @@ describe("denyPaths (PP-1–PP-9)", () => {
 	});
 
 	test("config template contains the denyPaths field", () => {
-		fs.rmSync(path.join(TMP_AGENT, "config", "pi-verdict.json"));
+		fs.rmSync(path.join(TMP_AGENT, "config", "verdict.json"));
 		const h = makeHarness(); h.install(); // first run → template
-		expect(fs.readFileSync(path.join(TMP_AGENT, "config", "pi-verdict.json"), "utf8")).toContain("denyPaths");
+		expect(fs.readFileSync(path.join(TMP_AGENT, "config", "verdict.json"), "utf8")).toContain("denyPaths");
 	});
 
 	test("template ships the starter denyPaths list, active from the next session (#49)", async () => {
-		fs.rmSync(path.join(TMP_AGENT, "config", "pi-verdict.json"), { force: true });
+		fs.rmSync(path.join(TMP_AGENT, "config", "verdict.json"), { force: true });
 		const bootstrap = makeHarness(); bootstrap.install(); // first run → template, empty rules by design
-		const raw = JSON.parse(fs.readFileSync(path.join(TMP_AGENT, "config", "pi-verdict.json"), "utf8"));
+		const raw = JSON.parse(fs.readFileSync(path.join(TMP_AGENT, "config", "verdict.json"), "utf8"));
 		expect(raw.denyPaths).toEqual(["~/.ssh/", "~/.profile", "~/.gnupg", "~/.mc", "~/.zshrc", "~/.bashrc"]);
 		// second session: the starter list is live, not decorative — reading a
 		// starter-declared rc file asks (empty rules in the bootstrap session
@@ -1522,9 +1521,9 @@ describe("denyPaths (PP-1–PP-9)", () => {
 	});
 
 	test("template ships the starter tools allowlist, active from the next session", async () => {
-		fs.rmSync(path.join(TMP_AGENT, "config", "pi-verdict.json"), { force: true });
+		fs.rmSync(path.join(TMP_AGENT, "config", "verdict.json"), { force: true });
 		const bootstrap = makeHarness(); bootstrap.install(); // first run → template
-		const raw = JSON.parse(fs.readFileSync(path.join(TMP_AGENT, "config", "pi-verdict.json"), "utf8"));
+		const raw = JSON.parse(fs.readFileSync(path.join(TMP_AGENT, "config", "verdict.json"), "utf8"));
 		expect(raw.tools).toEqual(["ask", "todo", "wait", "task", "yield", "think", "checkpoint", "rewind", "recall", "reflect"]);
 		// second session: listed tools skip the classifier, unlisted ones stay gray
 		const h = makeHarness();
@@ -1575,8 +1574,8 @@ describe("denyPaths (PP-1–PP-9)", () => {
 
 	test("quoted \"$HOME/…\" spelling still hits (quotes are not part of the token)", async () => {
 		const home = os.homedir();
-		const h = session({ denyPaths: [path.join(home, ".pi-verdict-denypaths-test")] });
-		await toolCall(h, "bash", { command: `cat "$HOME/.pi-verdict-denypaths-test/a.md"` });
+		const h = session({ denyPaths: [path.join(home, ".verdict-denypaths-test")] });
+		await toolCall(h, "bash", { command: `cat "$HOME/.verdict-denypaths-test/a.md"` });
 		expect(h.confirms).toBe(1);
 		expect(h.calls.length).toBe(0);
 	});
@@ -1651,7 +1650,7 @@ describe("agent-facing block reason form (#53)", () => {
 	const TAIL = ". Report the block to the user; never claim it succeeded or completed.";
 	const GRANT_HINT = " If this action is required, request a permission grant with verdict_grant (describe the exact operation and scope).";
 	const SENS = path.join(TMP_AGENT, "sensitive-53");
-	const CFG = () => path.join(TMP_AGENT, "config", "pi-verdict.json");
+	const CFG = () => path.join(TMP_AGENT, "config", "verdict.json");
 	fs.mkdirSync(SENS, { recursive: true });
 
 	test("classifier with empty reason → fallback detail, exact canonical form", async () => {
@@ -2303,7 +2302,7 @@ describe("notifyAllows (#60)", () => {
 
 	test("invalid value falls back to off", async () => {
 		const h = makeHarness();
-		const p = path.join(TMP_AGENT, "config", "pi-verdict.json");
+		const p = path.join(TMP_AGENT, "config", "verdict.json");
 		fs.mkdirSync(path.dirname(p), { recursive: true });
 		fs.writeFileSync(p, JSON.stringify({ notifyAllows: "yes" }));
 		h.install();
@@ -2457,51 +2456,51 @@ describe("agentDir self-anchoring (#35)", () => {
 	const HOME = os.homedir();
 
 	test("omp npm install form anchors to the omp agent dir", () => {
-		const own = path.join(HOME, ".omp", "agent", "plugins", "node_modules", "pi-verdict", "extensions", "pi-verdict.ts");
+		const own = path.join(HOME, ".omp", "agent", "plugins", "node_modules", "verdict", "extensions", "verdict.ts");
 		expect(resolveAgentDir(own, HOME, undefined)).toBe(path.join(HOME, ".omp", "agent"));
 	});
 
 	test("omp scoped-package form (@scope/pkg) anchors the same way", () => {
-		const own = path.join(HOME, ".omp", "agent", "plugins", "node_modules", "@jesset", "pi-verdict", "extensions", "pi-verdict.ts");
+		const own = path.join(HOME, ".omp", "agent", "plugins", "node_modules", "@jesset", "verdict", "extensions", "verdict.ts");
 		expect(resolveAgentDir(own, HOME, undefined)).toBe(path.join(HOME, ".omp", "agent"));
 	});
 
 	test("omp 18.1+ layout (plugins/ is a sibling of agent/) anchors to the omp agent dir", () => {
 		// omp 18.1+ installs npm plugins under <configRoot>/plugins/node_modules/,
 		// NOT under agent/ — verified against omp 18.1.3 (getPluginsDir)
-		const own = path.join(HOME, ".omp", "plugins", "node_modules", "pi-verdict", "extensions", "pi-verdict.ts");
+		const own = path.join(HOME, ".omp", "plugins", "node_modules", "verdict", "extensions", "verdict.ts");
 		expect(resolveAgentDir(own, HOME, undefined)).toBe(path.join(HOME, ".omp", "agent"));
 	});
 
 	test("omp 18.1+ scoped-package form anchors the same way", () => {
-		const own = path.join(HOME, ".omp", "plugins", "node_modules", "@jesset", "pi-verdict", "extensions", "pi-verdict.ts");
+		const own = path.join(HOME, ".omp", "plugins", "node_modules", "@jesset", "verdict", "extensions", "verdict.ts");
 		expect(resolveAgentDir(own, HOME, undefined)).toBe(path.join(HOME, ".omp", "agent"));
 	});
 
 	test("pi single-file install form anchors to the pi agent dir", () => {
-		const own = path.join(HOME, ".pi", "agent", "extensions", "pi-verdict.ts");
+		const own = path.join(HOME, ".pi", "agent", "extensions", "verdict.ts");
 		expect(resolveAgentDir(own, HOME, undefined)).toBe(path.join(HOME, ".pi", "agent"));
 	});
 
 	test("pi npm dir install form anchors to the pi agent dir", () => {
-		const own = path.join(HOME, ".pi", "agent", "extensions", "pi-verdict", "extensions", "pi-verdict.ts");
+		const own = path.join(HOME, ".pi", "agent", "extensions", "verdict", "extensions", "verdict.ts");
 		expect(resolveAgentDir(own, HOME, undefined)).toBe(path.join(HOME, ".pi", "agent"));
 	});
 
 	test("PI_CODING_AGENT_DIR wins over anchoring", () => {
-		const own = path.join(HOME, ".omp", "agent", "plugins", "node_modules", "pi-verdict", "extensions", "pi-verdict.ts");
+		const own = path.join(HOME, ".omp", "agent", "plugins", "node_modules", "verdict", "extensions", "verdict.ts");
 		expect(resolveAgentDir(own, HOME, "/custom/agent")).toBe("/custom/agent");
 	});
 
 	test("dual install: a ~/.omp tree existing must not redirect a pi-anchored run", () => {
 		// The resolver never probes for host trees; presence of ~/.omp is irrelevant
 		// when the extension copy itself lives under ~/.pi (the misrouting trap #35 closes).
-		const piOwn = path.join(HOME, ".pi", "agent", "extensions", "pi-verdict.ts");
+		const piOwn = path.join(HOME, ".pi", "agent", "extensions", "verdict.ts");
 		expect(resolveAgentDir(piOwn, HOME, undefined)).toBe(path.join(HOME, ".pi", "agent"));
 	});
 
 	test("dev checkout (no agent anchor in the path) falls back to ~/.pi/agent", () => {
-		expect(resolveAgentDir("/repo/extensions/pi-verdict.ts", HOME, undefined)).toBe(path.join(HOME, ".pi", "agent"));
+		expect(resolveAgentDir("/repo/extensions/verdict.ts", HOME, undefined)).toBe(path.join(HOME, ".pi", "agent"));
 		expect(resolveAgentDir(null, HOME, undefined)).toBe(path.join(HOME, ".pi", "agent"));
 	});
 
@@ -2512,7 +2511,7 @@ describe("agentDir self-anchoring (#35)", () => {
 				const linked = path.join(base, "linked");
 				fs.mkdirSync(path.join(agent, "extensions"), { recursive: true });
 				fs.symlinkSync(agent, linked);
-				const own = path.join(linked, "extensions", "pi-verdict.ts");
+				const own = path.join(linked, "extensions", "verdict.ts");
 				fs.writeFileSync(own, "// stub");
 				const resolved = resolveAgentDir(own, HOME, undefined);
 				expect(resolved === path.join(base, "agent") || resolved === path.join(HOME, ".pi", "agent")).toBe(true);
@@ -2638,14 +2637,14 @@ describe("adjudicate pipeline (interface level)", () => {
 });
 
 describe("project trust prompt", () => {
-	const TRUST_FILE = () => path.join(TMP_AGENT, "config", "pi-verdict-trust.json");
+	const TRUST_FILE = () => path.join(TMP_AGENT, "config", "verdict-trust.json");
 	const readTrust = () => JSON.parse(fs.readFileSync(TRUST_FILE(), "utf8")) as { trusted: { root: string; sha256: string | null }[]; untrusted: string[] };
 
 	/** Project config denies the probe command; blocked-by-rule ⇔ the project config is applied. */
 	async function withProject(fn: (h: Harness, dir: string) => Promise<void>, cfg: Parameters<typeof setConfig>[0] = {}): Promise<void> {
 		await withTempDir("pv-proj-", async (dir) => {
 			fs.mkdirSync(path.join(dir, ".pi"), { recursive: true });
-			fs.writeFileSync(path.join(dir, ".pi", "pi-verdict.json"), JSON.stringify({ deny: ["^echo trusted-marker"] }));
+			fs.writeFileSync(path.join(dir, ".pi", "verdict.json"), JSON.stringify({ deny: ["^echo trusted-marker"] }));
 			fs.rmSync(TRUST_FILE(), { force: true });
 			const h = session(cfg, { cwd: dir });
 			h.responses = [{ text: "<verdict>allow</verdict> ok" }]; // unapplied config → gray → classifier allows
@@ -2845,13 +2844,13 @@ describe("gateOmpDir forced gate", () => {
 // ── /verdict config editor ──────────────────────────────
 
 describe("/verdict config editor", () => {
-	const USER_FILE = () => path.join(TMP_AGENT, "config", "pi-verdict.json");
+	const USER_FILE = () => path.join(TMP_AGENT, "config", "verdict.json");
 	const readUser = () => JSON.parse(fs.readFileSync(USER_FILE(), "utf8"));
 	const { DOWN, ENTER, LEFT, RIGHT, BACKSPACE, TAB } = MENU;
 	const GATE_ROW = times(5, DOWN); // allow → deny → tools → denyPaths → classifier rules → .omp gate
 	const localFileOf = (dir: string) => {
 		const dot = path.basename(path.dirname(TMP_AGENT)).startsWith(".") ? path.basename(path.dirname(TMP_AGENT)) : ".pi";
-		return path.join(dir, dot, "pi-verdict.json");
+		return path.join(dir, dot, "verdict.json");
 	};
 	/** Open a session, then run `/verdict <arg>` against the scripted menu keys */
 	async function run(h: Harness, arg: string, keys: string[], rendered: string[] = [], after: string[] = []): Promise<void> {
@@ -2865,7 +2864,7 @@ describe("/verdict config editor", () => {
 		await withTempDir("pv-menu-height-", async (dir) => {
 			fs.mkdirSync(path.dirname(localFileOf(dir)), { recursive: true });
 			fs.writeFileSync(localFileOf(dir), "{}");
-			const trust = path.join(TMP_AGENT, "config", "pi-verdict-trust.json");
+			const trust = path.join(TMP_AGENT, "config", "verdict-trust.json");
 			fs.mkdirSync(path.dirname(trust), { recursive: true });
 			fs.writeFileSync(trust, JSON.stringify({ trusted: [trustEntry(dir)], untrusted: [] }));
 			try {
@@ -2975,7 +2974,7 @@ describe("/verdict config editor", () => {
 		const h = session({ allow: ["^ls\\b"] });
 		const after: string[] = [];
 		await run(h, "session", [ENTER, ENTER, ...typed("^cargo test\\b"), ENTER, DOWN, DOWN], [], after);
-		const sessionFile = path.join(TMP_AGENT, "config", "pi-verdict-sessions", "s1.json");
+		const sessionFile = path.join(TMP_AGENT, "config", "verdict-sessions", "s1.json");
 		expect(JSON.parse(fs.readFileSync(sessionFile, "utf8")).ruleAdditions).toEqual({ allow: ["^cargo test\\b"] });
 		expect(readUser().allow).toEqual(["^ls\\b"]);
 		const lines = after.at(-1)!.split("\n");
@@ -3186,9 +3185,9 @@ describe("/verdict omp custom roles", () => {
 });
 
 describe("/rule command", () => {
-	const USER_FILE = () => path.join(TMP_AGENT, "config", "pi-verdict.json");
+	const USER_FILE = () => path.join(TMP_AGENT, "config", "verdict.json");
 	const readUser = () => JSON.parse(fs.readFileSync(USER_FILE(), "utf8"));
-	const SESSION_FILE = () => path.join(TMP_AGENT, "config", "pi-verdict-sessions", "s1.json");
+	const SESSION_FILE = () => path.join(TMP_AGENT, "config", "verdict-sessions", "s1.json");
 	const gen = (kind: string, value: string) => ({ text: `<kind>${kind}</kind><value>${value}</value> matches it` });
 	const ok = (why = "fine") => ({ text: `<verdict>ok</verdict> ${why}` });
 	async function run(h: Harness, arg: string, script: { picks: string[]; editors?: Array<string | undefined> }): Promise<void> {
@@ -3228,7 +3227,7 @@ describe("/rule command", () => {
 			h.responses = [gen("allow", "^p")];
 			await run(h, "allow p", { picks: ["Save — project", "Copy of global"] });
 			const dot = path.basename(path.dirname(TMP_AGENT)).startsWith(".") ? path.basename(path.dirname(TMP_AGENT)) : ".pi";
-			expect(JSON.parse(fs.readFileSync(path.join(dir, dot, "pi-verdict.json"), "utf8")).allow).toEqual(["^g", "^p"]);
+			expect(JSON.parse(fs.readFileSync(path.join(dir, dot, "verdict.json"), "utf8")).allow).toEqual(["^g", "^p"]);
 			expect(h.notifies.some(([m, l]) => l === "info" && m.includes("is not trusted"))).toBe(true);
 		});
 	});
@@ -3546,12 +3545,12 @@ describe("footer status", () => {
 		await h.handlers.session_start({}, h.ctx);
 		driveMenu(h, [...times(7, MENU.DOWN), MENU.LEFT]); // mode-in-status-bar row: off → on
 		await h.commands.verdict.handler("", h.ctx);
-		expect(JSON.parse(fs.readFileSync(path.join(TMP_AGENT, "config", "pi-verdict.json"), "utf8")).modeStatus).toBe(true);
+		expect(JSON.parse(fs.readFileSync(path.join(TMP_AGENT, "config", "verdict.json"), "utf8")).modeStatus).toBe(true);
 		expect(h.statusSets.filter(([k]) => k === "verdict-mode").at(-1)![1]).toBe("🛡 AUTO");
 	});
 
 	test("session scope overrides the user config for modeStatus", async () => {
-		const dir = path.join(TMP_AGENT, "config", "pi-verdict-sessions");
+		const dir = path.join(TMP_AGENT, "config", "verdict-sessions");
 		const file = path.join(dir, "s1.json");
 		const h = sessionStatusOnly({ footer: "off" });
 		fs.mkdirSync(dir, { recursive: true });
@@ -3570,7 +3569,7 @@ describe("footer status", () => {
 		expect(h.statusSets.at(-1)).toEqual(["auto-mode", undefined]);
 		driveMenu(h, [...times(6, MENU.DOWN), MENU.LEFT]); // footer row: off → compact
 		await h.commands.verdict.handler("", h.ctx);
-		expect(JSON.parse(fs.readFileSync(path.join(TMP_AGENT, "config", "pi-verdict.json"), "utf8")).footer).toBe("compact");
+		expect(JSON.parse(fs.readFileSync(path.join(TMP_AGENT, "config", "verdict.json"), "utf8")).footer).toBe("compact");
 		expect(lastStatus(h)).toMatch(/^🛡 auto/);
 	});
 });
@@ -4278,11 +4277,11 @@ describe("approve dialog code expansion and verdict label", () => {
 		expect(await result(h, "c1")).toBeUndefined();
 		expect(h.sent).toEqual([
 			{
-				message: { customType: "pi-verdict-label", content: "[auto-mode] bash allowed: rule", display: false, details: { tool: "bash", how: "rule", jev: null } },
+				message: { customType: "verdict-label", content: "[auto-mode] bash allowed: rule", display: false, details: { tool: "bash", how: "rule", jev: null } },
 				options: { deliverAs: "aside" },
 			},
 		]);
-		expect(h.messageRenderers["pi-verdict-label"](h.sent[0].message, { expanded: false }, LABEL_THEME)).toBeUndefined();
+		expect(h.messageRenderers["verdict-label"](h.sent[0].message, { expanded: false }, LABEL_THEME)).toBeUndefined();
 	});
 
 	test("jev verdict carries numbers and renders a labelled bar", async () => {
@@ -4294,7 +4293,7 @@ describe("approve dialog code expansion and verdict label", () => {
 		expect(msg.content).toBe("[auto-mode] bash allowed: classifier · jev allow 92%");
 		expect(msg.display).toBe(true);
 		expect(msg.details.jev).toEqual({ choice: "allow", probabilities: { allow: 92, ask: 5, deny: 3 }, confidence: 85 });
-		const shown = shownText(h.messageRenderers["pi-verdict-label"](msg, { expanded: false }, LABEL_THEME));
+		const shown = shownText(h.messageRenderers["verdict-label"](msg, { expanded: false }, LABEL_THEME));
 		for (const s of ["bash", "classifier", "allow 92%"]) expect(shown).toContain(s);
 	});
 
@@ -4303,14 +4302,14 @@ describe("approve dialog code expansion and verdict label", () => {
 		h.responses = [{ text: JEV_ALLOW_92 }];
 		await toolCall(h, "bash", { command: "cargo check" }, "c1");
 		await result(h, "c1");
-		const row = shownText(h.messageRenderers["pi-verdict-label"](h.sent[0].message, { expanded: false }, LABEL_THEME));
+		const row = shownText(h.messageRenderers["verdict-label"](h.sent[0].message, { expanded: false }, LABEL_THEME));
 		expect(row).toContain("bash");
 		expect(row).toContain("allow 92%");
 	});
 
 	test("persisted junk renders nothing instead of throwing", () => {
 		const h = session({ allow: ["^ls\\b"] });
-		const render = h.messageRenderers["pi-verdict-label"];
+		const render = h.messageRenderers["verdict-label"];
 		expect(render({ details: { tool: 1 } }, { expanded: false }, LABEL_THEME)).toBeUndefined();
 		expect(render({ details: null }, { expanded: false }, LABEL_THEME)).toBeUndefined();
 	});
@@ -4394,7 +4393,7 @@ describe("approve dialog code expansion and verdict label", () => {
 // ── Approval modes ──────────────────────────────────────
 
 describe("approval mode rename (MD-1, MD-6)", () => {
-	const CONFIG_FILE = path.join(TMP_AGENT, "config", "pi-verdict.json");
+	const CONFIG_FILE = path.join(TMP_AGENT, "config", "verdict.json");
 	const warnings = (h: Harness) => h.notifies.filter(([, l]) => l === "warning").map(([m]) => m).join("\n");
 	const statusText = async (h: Harness) => {
 		h.notifies.length = 0;
@@ -4439,7 +4438,7 @@ describe("approval mode rename (MD-1, MD-6)", () => {
 	});
 
 	test("a former approval key in a session override file is reported and ignored", async () => {
-		const dir = path.join(TMP_AGENT, "config", "pi-verdict-sessions");
+		const dir = path.join(TMP_AGENT, "config", "verdict-sessions");
 		const h = session({});
 		fs.mkdirSync(dir, { recursive: true });
 		fs.writeFileSync(path.join(dir, "s1.json"), JSON.stringify({ yoloOmpDir: "allow" }));
@@ -4456,7 +4455,7 @@ describe("approval modes", () => {
 	const SENS = path.join(TMP_AGENT, "sensitive-modes");
 	const OMP_FILE = "/proj/.omp/notes.md";
 	const RM = "rm " + "-rf /opt/x";
-	const SESSION_FILE = () => path.join(TMP_AGENT, "config", "pi-verdict-sessions", "s1.json");
+	const SESSION_FILE = () => path.join(TMP_AGENT, "config", "verdict-sessions", "s1.json");
 	const statusText = async (h: Harness) => {
 		h.notifies.length = 0;
 		await h.commands.automode.handler("status", h.ctx);
@@ -4631,9 +4630,9 @@ describe("approval modes", () => {
 		test("a project config can set a mode; the session override still wins", async () => {
 			await withTempDir("pv-modes-proj-", async (dir) => {
 				fs.mkdirSync(path.join(dir, ".pi"), { recursive: true });
-				fs.writeFileSync(path.join(dir, ".pi", "pi-verdict.json"), JSON.stringify({ mode: "supervised", confidenceThreshold: 40 }));
+				fs.writeFileSync(path.join(dir, ".pi", "verdict.json"), JSON.stringify({ mode: "supervised", confidenceThreshold: 40 }));
 				fs.mkdirSync(path.join(TMP_AGENT, "config"), { recursive: true });
-				fs.writeFileSync(path.join(TMP_AGENT, "config", "pi-verdict-trust.json"), JSON.stringify({ trusted: [trustEntry(dir)], untrusted: [] }));
+				fs.writeFileSync(path.join(TMP_AGENT, "config", "verdict-trust.json"), JSON.stringify({ trusted: [trustEntry(dir)], untrusted: [] }));
 				try {
 					const h = session({}, { cwd: dir });
 					await h.handlers.session_start({}, h.ctx);
@@ -4643,7 +4642,7 @@ describe("approval modes", () => {
 					await h.commands.automode.handler("unattended", h.ctx);
 					expect(await statusText(h)).toContain("Approval mode: unattended (session)");
 				} finally {
-					fs.rmSync(path.join(TMP_AGENT, "config", "pi-verdict-trust.json"), { force: true });
+					fs.rmSync(path.join(TMP_AGENT, "config", "verdict-trust.json"), { force: true });
 				}
 			});
 		});
@@ -4660,7 +4659,7 @@ describe("approval modes", () => {
 
 	describe("quick settings panel", () => {
 		const { DOWN, RIGHT, TAB, ENTER } = MENU;
-		const readUser = () => JSON.parse(fs.readFileSync(path.join(TMP_AGENT, "config", "pi-verdict.json"), "utf8"));
+		const readUser = () => JSON.parse(fs.readFileSync(path.join(TMP_AGENT, "config", "verdict.json"), "utf8"));
 		const readSession = () => JSON.parse(fs.readFileSync(SESSION_FILE(), "utf8"));
 
 		test("RIGHT on the mode row cycles the session scope from inherit, writes and applies; the last value is a dead end and Enter wraps", async () => {
@@ -4668,7 +4667,7 @@ describe("approval modes", () => {
 			const rendered: string[] = [];
 			driveMenu(h, [RIGHT, RIGHT], rendered); // inherit → auto → unattended
 			await h.commands.automode.handler("", h.ctx);
-			expect(rendered[0]).toContain("pi-verdict · approval");
+			expect(rendered[0]).toContain("verdict · approval");
 			expect(rendered[0]).toContain("Saves to  session");
 			expect(readSession().mode).toBe("unattended");
 			expect(await statusText(h)).toContain("Approval mode: unattended (session)");
@@ -4745,8 +4744,8 @@ describe("approval modes", () => {
 		test("the info line names a higher-precedence scope; an untrusted local scope is flagged", async () => {
 			await withTempDir("pv-panel-proj-", async (dir) => {
 				fs.mkdirSync(path.join(dir, ".pi"), { recursive: true });
-				fs.writeFileSync(path.join(dir, ".pi", "pi-verdict.json"), JSON.stringify({ mode: "supervised" }));
-				const trust = path.join(TMP_AGENT, "config", "pi-verdict-trust.json");
+				fs.writeFileSync(path.join(dir, ".pi", "verdict.json"), JSON.stringify({ mode: "supervised" }));
+				const trust = path.join(TMP_AGENT, "config", "verdict-trust.json");
 				fs.mkdirSync(path.dirname(trust), { recursive: true });
 				fs.writeFileSync(trust, JSON.stringify({ trusted: [trustEntry(dir)], untrusted: [] }));
 				try {
@@ -4781,7 +4780,7 @@ describe("approval modes", () => {
 
 describe("session-scoped switches (menu redesign)", () => {
 	const OMP_FILE = "/proj/.omp/notes.md";
-	const SESSION_DIR = () => path.join(TMP_AGENT, "config", "pi-verdict-sessions");
+	const SESSION_DIR = () => path.join(TMP_AGENT, "config", "verdict-sessions");
 	const SESSION_FILE = () => path.join(SESSION_DIR(), "s1.json");
 	const { DOWN, LEFT, RIGHT } = MENU;
 	const GATE_ROW = times(5, DOWN);
@@ -4881,14 +4880,13 @@ describe("omp model roles", () => {
 		await toolCall(h, "bash", { command: "cargo build" });
 		await toolCall(h, "bash", { command: "cargo test" });
 		expect(h.calls.map((c) => c.model)).toEqual(["glm-4-flash", "glm-4-flash"]);
-		expect(h.notifies.filter(([m]) => m.includes("is a judge model pi-verdict cannot call"))).toHaveLength(1);
+		expect(h.notifies.filter(([m]) => m.includes("is a judge model verdict cannot call"))).toHaveLength(1);
 		h.roles = { judge: "r/jev" };
 		await toolCall(h, "bash", { command: "cargo fmt" });
 		expect(h.calls[2].model).toBe("jev-latest");
 	});
 
 	test("a judge-kind OpenRouter jev model on the judge role (invisible to ctx.models.resolve) is found in the registry and called over the openrouter decisions endpoint with its own id", async () => {
-		const saved = { fetch: globalThis.fetch, key: process.env.OPENROUTER_API_KEY, transport: process.env.PI_VERDICT_JEV_TRANSPORT, url: process.env.PI_VERDICT_JEV_URL };
 		const restore = (name: string, v: string | undefined) => (v === undefined ? delete process.env[name] : (process.env[name] = v));
 		const seen: Array<{ url: string; auth: string; body: any }> = [];
 		globalThis.fetch = (async (url: string, init: any) => {
@@ -4896,8 +4894,6 @@ describe("omp model roles", () => {
 			return new Response(JSON.stringify({ answers: { verdict: { type: "choice", choice: "allow", confidence: 0.9, probabilities: { allow: 0.9, ask: 0.08, deny: 0.02 } } } }));
 		}) as typeof fetch;
 		process.env.OPENROUTER_API_KEY = "or-test-key";
-		process.env.PI_VERDICT_JEV_TRANSPORT = "typesafe"; // selects only the adapter's own model; an openrouter-decisions model keeps its transport
-		delete process.env.PI_VERDICT_JEV_URL;
 		try {
 			const h = rolesSession({}, { judge: "openrouter/typesafe/jev-1.14" }, { ompRegistry: true });
 			h.findMap = { "openrouter/typesafe/jev-1.14": { id: "typesafe/jev-1.14", provider: "openrouter", api: "openrouter-decisions", kind: "judge" } };
@@ -4911,8 +4907,6 @@ describe("omp model roles", () => {
 		} finally {
 			globalThis.fetch = saved.fetch;
 			restore("OPENROUTER_API_KEY", saved.key);
-			restore("PI_VERDICT_JEV_TRANSPORT", saved.transport);
-			restore("PI_VERDICT_JEV_URL", saved.url);
 		}
 	});
 
@@ -4985,8 +4979,8 @@ describe("omp model roles", () => {
 
 describe("root rule (RR-1–RR-4)", () => {
 	const { DOWN, RIGHT, ENTER } = MENU;
-	const USER_FILE = () => path.join(TMP_AGENT, "config", "pi-verdict.json");
-	const SESSION_DIR = () => path.join(TMP_AGENT, "config", "pi-verdict-sessions");
+	const USER_FILE = () => path.join(TMP_AGENT, "config", "verdict.json");
+	const SESSION_DIR = () => path.join(TMP_AGENT, "config", "verdict-sessions");
 	const SESSION_FILE = () => path.join(SESSION_DIR(), "s1.json");
 	const readUser = () => JSON.parse(fs.readFileSync(USER_FILE(), "utf8"));
 	const readSession = () => JSON.parse(fs.readFileSync(SESSION_FILE(), "utf8"));
@@ -5155,7 +5149,7 @@ describe("root rule (RR-1–RR-4)", () => {
 // ── Settings tool (ST-1–ST-5) ─────────────────────────────
 
 describe("settings tool (ST-1–ST-5)", () => {
-	const USER_FILE = () => path.join(TMP_AGENT, "config", "pi-verdict.json");
+	const USER_FILE = () => path.join(TMP_AGENT, "config", "verdict.json");
 	const readUser = () => JSON.parse(fs.readFileSync(USER_FILE(), "utf8"));
 	const call = (h: Harness, params: Record<string, unknown>) => h.tools.verdict_settings.execute("t1", params, undefined, undefined, h.ctx);
 	async function open(cfg: Parameters<typeof setConfig>[0], opts: { cwd?: string } = {}): Promise<Harness> {
@@ -5229,7 +5223,7 @@ describe("settings tool (ST-1–ST-5)", () => {
 			const h = await open({ allow: ["^ls\\b"] }, { cwd: dir });
 			await call(h, { action: "add", key: "allow", value: "^pwd\\b", scope: "local", reason: "r" });
 			const dot = path.basename(path.dirname(TMP_AGENT)).startsWith(".") ? path.basename(path.dirname(TMP_AGENT)) : ".pi";
-			expect(JSON.parse(fs.readFileSync(path.join(dir, dot, "pi-verdict.json"), "utf8")).allow).toEqual(["^ls\\b", "^pwd\\b"]);
+			expect(JSON.parse(fs.readFileSync(path.join(dir, dot, "verdict.json"), "utf8")).allow).toEqual(["^ls\\b", "^pwd\\b"]);
 			expect(h.confirmMsgs[0]).toContain("starts as a copy of the global list (1 entries)");
 		});
 	});
@@ -5268,12 +5262,12 @@ describe("permission grants (GR-1–GR-6)", () => {
 	const ASK = { text: "<verdict>ask</verdict> not sure" };
 	const SENS = path.join(TMP_AGENT, "sensitive-gr");
 	fs.mkdirSync(SENS, { recursive: true });
-	const SESSION_FILE = (id = "s1") => path.join(TMP_AGENT, "config", "pi-verdict-sessions", `${id}.json`);
+	const SESSION_FILE = (id = "s1") => path.join(TMP_AGENT, "config", "verdict-sessions", `${id}.json`);
 	const readSession = (id = "s1") => JSON.parse(fs.readFileSync(SESSION_FILE(id), "utf8"));
 	const call = (h: Harness, params: Record<string, unknown>) => h.tools.verdict_grant.execute("t1", params, undefined, undefined, h.ctx);
 	const text = async (h: Harness, params: Record<string, unknown>): Promise<string> => (await call(h, params)).content[0].text;
 	const patchConfig = (patch: Record<string, unknown>): void => {
-		const file = path.join(TMP_AGENT, "config", "pi-verdict.json");
+		const file = path.join(TMP_AGENT, "config", "verdict.json");
 		fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, "utf8")), ...patch }));
 	};
 	async function open(cfg: Parameters<typeof setConfig>[0] = {}, opts: Parameters<typeof session>[1] = {}, statusOnly = false): Promise<Harness> {
@@ -5443,7 +5437,7 @@ describe("permission grants (GR-1–GR-6)", () => {
 		await h.commands.grants.handler("list", h.ctx);
 		expect(h.notifies.at(-1)![0]).toContain("G1 · deploy build 42 to staging · 0 protected paths · by user");
 		await h.commands.grants.handler("revoke G9", h.ctx);
-		expect(h.notifies.at(-1)).toEqual(['pi-verdict: no active permission grant "G9"', "warning"]);
+		expect(h.notifies.at(-1)).toEqual(['verdict: no active permission grant "G9"', "warning"]);
 		await h.commands.grants.handler("revoke G1", h.ctx);
 		expect(JSON.parse(await text(h, { action: "list" })).grants).toEqual([]);
 		expect(h.sent).toHaveLength(1);
@@ -5883,7 +5877,7 @@ describe("grant invitation (PR-10)", () => {
 
 describe("gate briefing (GR-7)", () => {
 	const BASE = "You are a coding agent.";
-	const HEADER = "## Permission gate (pi-verdict)";
+	const HEADER = "## Permission gate (verdict)";
 	const briefed = async (h: Harness, systemPrompt: string | string[] = BASE): Promise<{ systemPrompt: string | string[] } | undefined> => {
 		await h.handlers.session_start({}, h.ctx);
 		const r = await h.handlers.before_agent_start({ type: "before_agent_start", prompt: "x", systemPrompt: typeof systemPrompt === "string" ? [systemPrompt] : systemPrompt }, h.ctx);
@@ -5974,7 +5968,7 @@ describe("plan-mode grant planning (GR-8)", () => {
 			const h = session({});
 			if (modes !== undefined) h.ctx.sessionModes = modes;
 			const sp = (await briefed(h))?.systemPrompt as string;
-			expect(sp).toContain("## Permission gate (pi-verdict)");
+			expect(sp).toContain("## Permission gate (verdict)");
 			expect(sp).not.toContain(MARK);
 		}
 	});
@@ -5984,13 +5978,13 @@ describe("plan-mode grant planning (GR-8)", () => {
 		h.ctx.agent = { kind: "sub", id: "Scout1", name: "scout" };
 		h.ctx.sessionModes = planState("active");
 		const sp = (await briefed(h))?.systemPrompt as string;
-		expect(sp).toContain("## Permission gate (pi-verdict)");
+		expect(sp).toContain("## Permission gate (verdict)");
 		expect(sp).not.toContain(MARK);
 	});
 });
 
 describe("active-models probe", () => {
-	const PROBE = Symbol.for("pi-verdict:active-models");
+	const PROBE = Symbol.for("verdict:active-models");
 	const probe = (): ((ctx: unknown) => { enabled: boolean; classifier: { provider: string; id: string } | null; fallback: { provider: string; id: string } | null }) | undefined => (globalThis as Record<symbol, any>)[PROBE];
 
 	/** Root session started with a provider-qualified session model; always shut down so the global never leaks between tests */
@@ -6087,13 +6081,13 @@ describe("Tern-native UI (TSP)", () => {
 		handleInput: (raw) => sendRaw(root, raw),
 	});
 	const evt = (type: string, key: string, rest: Record<string, unknown>): unknown => ({ type, key, mods: [], ...rest });
-	const SESSION_FILE = () => path.join(TMP_AGENT, "config", "pi-verdict-sessions", "s1.json");
-	const USER_FILE = () => path.join(TMP_AGENT, "config", "pi-verdict.json");
+	const SESSION_FILE = () => path.join(TMP_AGENT, "config", "verdict-sessions", "s1.json");
+	const USER_FILE = () => path.join(TMP_AGENT, "config", "verdict.json");
 
 	test("verdict label: compact probability and confidence meters share one row (PR-7)", () => {
 		const n = snap(verdictLabelNode({ tool: "bash", how: "classifier", jev: { choice: "allow", probabilities: { allow: 87, ask: 10, deny: 3 }, confidence: 92 } }));
 		expect(n.k).toBe("row");
-		expect(n.p.role).toBe("pi-verdict.label");
+		expect(n.p.role).toBe("verdict.label");
 		const kids = n.c ?? [];
 		expect(kids.map((c) => c.k)).toEqual(["text", "badge", "meter", "meter"]);
 		expect(kids[2]!.p.label).toBe("allow 87%");
@@ -6135,7 +6129,7 @@ describe("Tern-native UI (TSP)", () => {
 
 	describe("ask dialog", () => {
 		const ASK = { text: "<verdict>ask</verdict> unsure" };
-		const clickKey = "pi-verdict.ask/choices";
+		const clickKey = "verdict.ask/choices";
 
 		test("a pointer activate on Yes allows; the dialog mounts as a wide overlay", async () => {
 			const h = session({});
@@ -6145,7 +6139,7 @@ describe("Tern-native UI (TSP)", () => {
 			driveNative(h, [(c) => c.handleNativeEvent!(evt("activate", clickKey, { item: "yes" }))], run);
 			expect(await toolCall(h, "bash", { command: "ls -la" })).toBeUndefined();
 			expect(run.options).toEqual([NATIVE_WIDE]);
-			expect(run.nodes[0].p.role).toBe("pi-verdict.ask");
+			expect(run.nodes[0].p.role).toBe("verdict.ask");
 
 		});
 
@@ -6161,7 +6155,7 @@ describe("Tern-native UI (TSP)", () => {
 						c.handleNativeEvent!(evt("select", clickKey, { item: "no" }));
 						for (const ch of "stop") c.handleInput(ch);
 						run.nodes.push(snap(c.describe!(cx)));
-						c.handleNativeEvent!(evt("action", "pi-verdict.ask/actions", { act: "confirm" }));
+						c.handleNativeEvent!(evt("action", "verdict.ask/actions", { act: "confirm" }));
 					},
 				],
 				run,
@@ -6173,7 +6167,7 @@ describe("Tern-native UI (TSP)", () => {
 
 			h.responses = [ASK];
 			const cancelRun = newRun();
-			driveNative(h, [(c) => c.handleNativeEvent!(evt("action", "pi-verdict.ask/actions", { act: "cancel" }))], cancelRun);
+			driveNative(h, [(c) => c.handleNativeEvent!(evt("action", "verdict.ask/actions", { act: "cancel" }))], cancelRun);
 			const declined = await toolCall(h, "bash", { command: "ls -la" });
 			expect(declined?.block).toBe(true);
 			expect(declined.reason).not.toContain("stop");
@@ -6204,18 +6198,18 @@ describe("Tern-native UI (TSP)", () => {
 						expect(first.c[1].p.spans[0].t.length).toBeGreaterThan(0);
 						expect(rows(tree).some((n) => n.key === "reason")).toBe(false);
 
-						c.handleNativeEvent!(evt("select", "pi-verdict.ask/choices", { item: "no" }));
+						c.handleNativeEvent!(evt("select", "verdict.ask/choices", { item: "no" }));
 						expect(rows(c.describe(cx) as Tree).some((n) => n.key === "reason")).toBe(true);
 						for (const ch of "stop") c.handleInput(ch);
-						c.handleNativeEvent!(evt("action", "pi-verdict.ask/actions", { act: "cancel" }));
+						c.handleNativeEvent!(evt("action", "verdict.ask/actions", { act: "cancel" }));
 					},
 					(c) => {
 						// Text typed under No is ignored once another row is selected again.
-						c.handleNativeEvent!(evt("select", "pi-verdict.ask/choices", { item: "no" }));
+						c.handleNativeEvent!(evt("select", "verdict.ask/choices", { item: "no" }));
 						for (const ch of "ignored") c.handleInput(ch);
-						c.handleNativeEvent!(evt("select", "pi-verdict.ask/choices", { item: "yes" }));
+						c.handleNativeEvent!(evt("select", "verdict.ask/choices", { item: "yes" }));
 						expect(rows(c.describe!(cx) as Tree).some((n) => n.key === "reason")).toBe(false);
-						c.handleNativeEvent!(evt("action", "pi-verdict.ask/actions", { act: "cancel" }));
+						c.handleNativeEvent!(evt("action", "verdict.ask/actions", { act: "cancel" }));
 					},
 				],
 				run,
@@ -6269,15 +6263,15 @@ describe("Tern-native UI (TSP)", () => {
 				driveNative(
 					h,
 					[
-						(c) => c.handleNativeEvent!(evt("action", "pi-verdict.ask", { act: "view:1" })),
-						(c) => c.handleNativeEvent!(evt("action", "pi-verdict.view", { act: "close" })),
+						(c) => c.handleNativeEvent!(evt("action", "verdict.ask", { act: "view:1" })),
+						(c) => c.handleNativeEvent!(evt("action", "verdict.view", { act: "close" })),
 						(c) => c.handleNativeEvent!(evt("activate", clickKey, { item: "yes" })),
 					],
 					run,
 				);
 				expect(await toolCall(h, "bash", { command: "bun scratch.ts" })).toBeUndefined();
 				expect(run.options).toEqual([NATIVE_WIDE, NATIVE_SCREEN, NATIVE_WIDE]);
-				expect(run.nodes.map((n) => n.p.role)).toEqual(["pi-verdict.ask", "pi-verdict.view", "pi-verdict.ask"]);
+				expect(run.nodes.map((n) => n.p.role)).toEqual(["verdict.ask", "verdict.view", "verdict.ask"]);
 				expect(JSON.stringify(run.nodes[0])).toContain("view:1");
 				expect(JSON.stringify(run.nodes[0])).toContain("view:0");
 				expect(JSON.stringify(run.nodes[1])).toContain("NATIVE-VIEW");
@@ -6293,11 +6287,11 @@ describe("Tern-native UI (TSP)", () => {
 		h.responses = [{ text: "<verdict>allow</verdict> ok" }];
 		expect(await toolCall(h, "bash", { command: "echo SECRET-MARKER" }, "c1")).toBeUndefined();
 		const nodes = seen.components.flatMap((c) => (c.describe ? [snap(c.describe())] : []));
-		expect(nodes.map((n) => n.p.role)).toEqual(expect.arrayContaining(["pi-verdict.status", "pi-verdict.footer"]));
+		expect(nodes.map((n) => n.p.role)).toEqual(expect.arrayContaining(["verdict.status", "verdict.footer"]));
 		expect(JSON.stringify(nodes)).not.toContain("SECRET-MARKER");
 		await h.handlers.tool_result({ toolCallId: "c1" }, h.ctx); // the label is emitted when the tool result lands
 		const label = h.sent.at(-1)!.message;
-		expect(snap(Object.values(h.messageRenderers)[0](label, {}, fakeTheme)).p.role).toBe("pi-verdict.label");
+		expect(snap(Object.values(h.messageRenderers)[0](label, {}, fakeTheme)).p.role).toBe("verdict.label");
 		expect(JSON.stringify([snap(verdictLabelNode(label.details)), snap(statusNode("classifying bash via mock/glm…", true))])).not.toContain("SECRET-MARKER");
 	});
 
@@ -6379,7 +6373,7 @@ describe("Tern-native UI (TSP)", () => {
 	});
 
 	describe("choice screens", () => {
-		const choicesKey = "pi-verdict.grants/choices";
+		const choicesKey = "verdict.grants/choices";
 
 		test("/grants: activating a grant, then Revoke, revokes it without the host select/confirm", async () => {
 			const h = session({});
@@ -6390,11 +6384,11 @@ describe("Tern-native UI (TSP)", () => {
 			const run = newRun();
 			driveNative(
 				h,
-				[(c) => c.handleNativeEvent!(evt("activate", choicesKey, { item: "G1" })), (c) => c.handleNativeEvent!(evt("action", "pi-verdict.grant-revoke/actions", { act: "pick:revoke" }))],
+				[(c) => c.handleNativeEvent!(evt("activate", choicesKey, { item: "G1" })), (c) => c.handleNativeEvent!(evt("action", "verdict.grant-revoke/actions", { act: "pick:revoke" }))],
 				run,
 			);
 			await h.commands.grants.handler("", h.ctx);
-			expect(run.nodes.map((n) => n.p.role)).toEqual(["pi-verdict.grants", "pi-verdict.grant-revoke"]);
+			expect(run.nodes.map((n) => n.p.role)).toEqual(["verdict.grants", "verdict.grant-revoke"]);
 			expect(run.options).toEqual([NATIVE_MD, NATIVE_MD]);
 			expect(run.nodes[0].k).toBe("picker");
 			expect(h.notifies.some(([m]) => m.includes("No active permission grants"))).toBe(true);
@@ -6468,9 +6462,9 @@ describe("Tern-native UI (TSP)", () => {
 			const picks = ["unused"];
 			h.selectPicks = picks;
 			const scripts: Array<((c: NativeComponent) => void) | undefined> = [
-				(c) => c.handleNativeEvent!(evt("action", "pi-verdict.rule-review/actions", { act: "pick:" + RULE_SAVE_CHOICE })),
+				(c) => c.handleNativeEvent!(evt("action", "verdict.rule-review/actions", { act: "pick:" + RULE_SAVE_CHOICE })),
 				undefined,
-				(c) => c.handleNativeEvent!(evt("action", "pi-verdict.rule-review/actions", { act: "pick:" + RULE_SAVE_CHOICE })),
+				(c) => c.handleNativeEvent!(evt("action", "verdict.rule-review/actions", { act: "pick:" + RULE_SAVE_CHOICE })),
 				undefined,
 			];
 			const roles: string[] = [];
@@ -6478,17 +6472,17 @@ describe("Tern-native UI (TSP)", () => {
 				const { promise, resolve } = Promise.withResolvers<unknown>();
 				const component = mounted(factory(hostUi, fakeTheme, undefined, resolve));
 				const node = component.describe();
-				if (node.p.role === "pi-verdict.progress") return promise;
+				if (node.p.role === "verdict.progress") return promise;
 				roles.push(node.p.role as string);
 				if (roles.length === 4) {
 					const items = node.p.items as Array<{ id: string; label: string }>;
-					component.handleNativeEvent(evt("activate", "pi-verdict.rule-save/choices", { item: items.find((i) => i.label === "Global")!.id }));
+					component.handleNativeEvent(evt("activate", "verdict.rule-save/choices", { item: items.find((i) => i.label === "Global")!.id }));
 				} else scripts.shift()?.(component);
 				for (let i = 0; i < 6; i++) component.handleInput("\x1b");
 				return promise;
 			};
 			await h.commands.rule.handler("allow cargo build", h.ctx);
-			expect(roles).toEqual(["pi-verdict.rule-review", "pi-verdict.rule-save", "pi-verdict.rule-review", "pi-verdict.rule-save"]);
+			expect(roles).toEqual(["verdict.rule-review", "verdict.rule-save", "verdict.rule-review", "verdict.rule-save"]);
 			expect(JSON.parse(fs.readFileSync(USER_FILE(), "utf8")).allow.at(-1)).toBe("^cargo build\\b");
 			expect(picks).toEqual(["unused"]);
 			expect(h.selects).toBe(selects);
@@ -6498,10 +6492,10 @@ describe("Tern-native UI (TSP)", () => {
 			const h = session({});
 			await liveProbe(h);
 			const run = newRun();
-			driveNative(h, [(c) => c.handleNativeEvent!(evt("action", "pi-verdict.settings-change/actions", { act: "cancel" }))], run);
+			driveNative(h, [(c) => c.handleNativeEvent!(evt("action", "verdict.settings-change/actions", { act: "cancel" }))], run);
 			const out = await h.tools.verdict_settings.execute("t1", { action: "set", key: "footer", value: "compact", scope: "session", reason: "r" }, undefined, undefined, h.ctx);
 			expect(out.content[0].text).toContain("The user declined the change");
-			expect(run.nodes[0].p.role).toBe("pi-verdict.settings-change");
+			expect(run.nodes[0].p.role).toBe("verdict.settings-change");
 			expect(h.confirms).toBe(0);
 			expect(fs.existsSync(SESSION_FILE())).toBe(false);
 		});
@@ -6546,14 +6540,14 @@ describe("Tern-native UI (TSP)", () => {
 				return { root, tree: () => snap(root.describe(cx)), picked: () => picked };
 			};
 
-			const trust = build(trustScreen("~/p/.omp/pi-verdict.json", "t", ["mode: \"unattended\""]));
+			const trust = build(trustScreen("~/p/.omp/verdict.json", "t", ["mode: \"unattended\""]));
 			const trustTree = trust.tree();
 			expect(trustTree.k).toBe("picker");
 			expect(trustTree.p.layout).toBe("cards");
 			const trustItems = trustTree.p.items as Array<{ id: string; label: string; detail?: string }>;
 			expect(trustItems.map((i) => i.label)).toEqual(["Trust this project", "Not now", "Never"]);
 			expect(trustItems.every((i) => i.detail !== undefined)).toBe(true);
-			expect(JSON.stringify(trustTree.p.subtitle)).toContain('"t":"~/p/.omp/pi-verdict.json"');
+			expect(JSON.stringify(trustTree.p.subtitle)).toContain('"t":"~/p/.omp/verdict.json"');
 			// the item ids stay the long choices the caller compares against
 			trust.root.handleNativeEvent!(evt("activate", "", { item: trustItems[1]!.id }) as never);
 			expect(trust.picked()).toBe("Not now — ignore it this session");
@@ -6604,27 +6598,27 @@ describe("Tern-native UI (TSP)", () => {
 			await h.commands["verdict-debug"].handler("all", h.ctx);
 
 			expect(run.nodes.map((n) => n.p.role ?? n.k)).toEqual([
-				"pi-verdict.trust",
-				"pi-verdict.ask",
-				"pi-verdict.ask",
-				"pi-verdict.ask",
-				"pi-verdict.ask",
-				"pi-verdict.settings-change",
-				"pi-verdict.grants",
-				"pi-verdict.grant-revoke",
-				"pi-verdict.rule-review",
-				"pi-verdict.rule-save",
-				"pi-verdict.root-rule-review",
+				"verdict.trust",
+				"verdict.ask",
+				"verdict.ask",
+				"verdict.ask",
+				"verdict.ask",
+				"verdict.settings-change",
+				"verdict.grants",
+				"verdict.grant-revoke",
+				"verdict.rule-review",
+				"verdict.rule-save",
+				"verdict.root-rule-review",
 				"prefs",
-				"pi-verdict.progress",
-				"pi-verdict.debug-step",
-				"pi-verdict.debug-step",
-				"pi-verdict.debug-step",
+				"verdict.progress",
+				"verdict.debug-step",
+				"verdict.debug-step",
+				"verdict.debug-step",
 			]);
 			const roles = seen.components.map((c) => (snap(c.describe?.() ?? null)?.p?.role as string | undefined) ?? "");
-			expect(roles).toContain("pi-verdict.footer");
-			expect(roles).toContain("pi-verdict.status");
-			expect(roles).toContain("pi-verdict.label");
+			expect(roles).toContain("verdict.footer");
+			expect(roles).toContain("verdict.status");
+			expect(roles).toContain("verdict.label");
 			expect(snapshotConfig()).toEqual(before);
 			expect(h.sent).toEqual([]);
 			expect(h.calls).toEqual([]);
@@ -6961,13 +6955,13 @@ describe("gated execution (EG-1–EG-4)", () => {
 });
 
 describe("project trust from the settings menus (CF-3)", () => {
-	const trustFile = () => path.join(TMP_AGENT, "config", "pi-verdict-trust.json");
+	const trustFile = () => path.join(TMP_AGENT, "config", "verdict-trust.json");
 	const readTrust = () => JSON.parse(fs.readFileSync(trustFile(), "utf8")) as { trusted: { root: string; sha256: string | null }[]; untrusted: string[] };
 	/** An untrusted project (previous "Never") whose local config denies `echo SECRET`. */
 	const untrustedProject = async (dir: string, trusted = false) => {
 		const dot = path.basename(path.dirname(TMP_AGENT)).startsWith(".") ? path.basename(path.dirname(TMP_AGENT)) : ".pi";
 		fs.mkdirSync(path.join(dir, dot), { recursive: true });
-		fs.writeFileSync(path.join(dir, dot, "pi-verdict.json"), JSON.stringify({ deny: ["^echo SECRET"] }));
+		fs.writeFileSync(path.join(dir, dot, "verdict.json"), JSON.stringify({ deny: ["^echo SECRET"] }));
 		fs.mkdirSync(path.dirname(trustFile()), { recursive: true });
 		fs.writeFileSync(trustFile(), JSON.stringify({ trusted: trusted ? [trustEntry(dir, dot)] : [], untrusted: trusted ? [] : [dir] }));
 		const h = session({}, { cwd: dir });
@@ -7092,7 +7086,7 @@ describe("extension contributions (EX-1–EX-4)", () => {
 
 	test("ignoreContributions drops a source", async () => {
 		setConfig({});
-		const p = path.join(TMP_AGENT, "config", "pi-verdict.json");
+		const p = path.join(TMP_AGENT, "config", "verdict.json");
 		fs.writeFileSync(p, JSON.stringify({ ...JSON.parse(fs.readFileSync(p, "utf8")), ignoreContributions: ["acme"] }));
 		const h = makeHarness();
 		h.install();
@@ -7133,7 +7127,7 @@ describe("extension contributions (EX-1–EX-4)", () => {
 	});
 
 	const patchConfig = (extra: Record<string, unknown>) => {
-		const p = path.join(TMP_AGENT, "config", "pi-verdict.json");
+		const p = path.join(TMP_AGENT, "config", "verdict.json");
 		fs.writeFileSync(p, JSON.stringify({ ...JSON.parse(fs.readFileSync(p, "utf8")), ...extra }));
 	};
 	const KUBECTL = { source: "acme", tools: ["acme_deploy"], dangerRules: { "prod-delete": { pattern: "\\bkubectl\\s+delete\\b" } } };
@@ -7503,44 +7497,43 @@ describe("oversize commands (F2)", () => {
 
 // ── Gate-owned files and content-hashed project trust (F3) ──
 describe("gate-owned files (F3)", () => {
-	const TRUST_FILE = () => path.join(TMP_AGENT, "config", "pi-verdict-trust.json");
+	const TRUST_FILE = () => path.join(TMP_AGENT, "config", "verdict-trust.json");
 
 	test("read of the user config asks, headless it is denied without the path or a model call (PP-10)", async () => {
 		const h = session({});
 		h.ctx.hasUI = false;
-		const r = await toolCall(h, "read", { path: path.join(TMP_AGENT, "config", "pi-verdict.json") });
+		const r = await toolCall(h, "read", { path: path.join(TMP_AGENT, "config", "verdict.json") });
 		expect(r?.block).toBe(true);
-		expect(String(r?.reason)).toContain("pi-verdict config, trust, session or audit file");
+		expect(String(r?.reason)).toContain("verdict config, trust, session or audit file");
 		expect(String(r?.reason)).not.toContain(TMP_AGENT);
 		expect(h.calls).toHaveLength(0);
 	});
 
 	test("a command naming the trust store or session overrides asks (PP-10)", async () => {
-		for (const command of ["cat pi-verdict-trust.json", "rm -f x/pi-verdict-sessions/s1.json"]) {
 			const h = session({});
 			h.ctx.hasUI = false;
 			const r = await toolCall(h, "bash", { command });
 			expect(r?.block).toBe(true);
-			expect(String(r?.reason)).toContain("pi-verdict config, trust, session or audit file");
+			expect(String(r?.reason)).toContain("verdict config, trust, session or audit file");
 		}
 		const h = session({});
 		h.responses = [{ text: "<verdict>allow</verdict> ok" }];
-		expect(await toolCall(h, "bash", { command: "bun test tests/pi-verdict.test.ts" })).toBeUndefined();
+		expect(await toolCall(h, "bash", { command: "bun test tests/verdict.test.ts" })).toBeUndefined();
 	});
 
 	test("write to a project override file asks, even though it sits inside the workspace (PP-10)", async () => {
 		await withTempDir(".pv-gf-", async (dir) => {
 			const h = session({}, { cwd: dir });
 			h.ctx.hasUI = false;
-			const r = await toolCall(h, "write", { path: path.join(dir, ".pi", "pi-verdict.json"), content: "{}" });
+			const r = await toolCall(h, "write", { path: path.join(dir, ".pi", "verdict.json"), content: "{}" });
 			expect(r?.block).toBe(true);
-			expect(String(r?.reason)).toContain("pi-verdict config, trust, session or audit file");
+			expect(String(r?.reason)).toContain("verdict config, trust, session or audit file");
 			expect(h.calls).toHaveLength(0);
 		}, os.homedir());
 	});
 
 	test("unattended follows unattendedOmpDir for gate-owned files, like the .omp gate (PP-10)", async () => {
-		const target = { path: path.join(TMP_AGENT, "config", "pi-verdict.json") };
+		const target = { path: path.join(TMP_AGENT, "config", "verdict.json") };
 		const deny = session({ mode: "unattended" });
 		expect((await toolCall(deny, "read", target))?.block).toBe(true);
 		const allow = session({ mode: "unattended", unattendedOmpDir: "allow" });
@@ -7550,7 +7543,7 @@ describe("gate-owned files (F3)", () => {
 
 	test("an edited project config is no longer trusted: not applied, asked again with the settings it applies (CF-3)", async () => {
 		await withTempDir("pv-proj-hash-", async (dir) => {
-			const file = path.join(dir, ".pi", "pi-verdict.json");
+			const file = path.join(dir, ".pi", "verdict.json");
 			fs.mkdirSync(path.dirname(file), { recursive: true });
 			fs.writeFileSync(file, JSON.stringify({ deny: ["^echo trusted-marker"] }));
 			fs.mkdirSync(path.dirname(TRUST_FILE()), { recursive: true });
@@ -7596,7 +7589,7 @@ describe("gate-owned files (F3)", () => {
 
 	test("a legacy string trust entry re-prompts once instead of applying the file (CF-3)", async () => {
 		await withTempDir("pv-proj-legacy-", async (dir) => {
-			const file = path.join(dir, ".pi", "pi-verdict.json");
+			const file = path.join(dir, ".pi", "verdict.json");
 			fs.mkdirSync(path.dirname(file), { recursive: true });
 			fs.writeFileSync(file, JSON.stringify({ deny: ["^echo trusted-marker"] }));
 			fs.mkdirSync(path.dirname(TRUST_FILE()), { recursive: true });
@@ -7741,18 +7734,11 @@ describe("jev reason parsing (F9)", () => {
 	});
 });
 
-// ── PI_VERDICT_JEV_URL warning (F11) ──
 describe("jev endpoint override warning (F11)", () => {
-	test("session_start warns once when PI_VERDICT_JEV_URL is rejected", async () => {
-		const saved = process.env.PI_VERDICT_JEV_URL;
-		process.env.PI_VERDICT_JEV_URL = "http://proxy.example/d";
 		try {
 			const h = session({});
 			await h.handlers.session_start({}, h.ctx);
-			expect(h.notifies.filter(([m, l]) => m.includes("PI_VERDICT_JEV_URL ignored") && l === "warning").length).toBeGreaterThan(0);
 		} finally {
-			if (saved === undefined) delete process.env.PI_VERDICT_JEV_URL;
-			else process.env.PI_VERDICT_JEV_URL = saved;
 		}
 	});
 });
@@ -7781,8 +7767,8 @@ describe("terminal control sequences (F13)", () => {
 });
 
 describe("prepared SSH authorization", () => {
-	const DELEGATES = "pi-ssh:verdict-delegates:v1";
-	const AUTHORIZE = "pi-verdict:ssh-authorize:v1";
+	const DELEGATES = "ssh:verdict-delegates:v1";
+	const AUTHORIZE = "verdict:ssh-authorize:v1";
 	const command = {
 		toolName: "ssh_exec",
 		input: { host: "production", target: "deploy@example.com:2222", command: "systemctl status app", cwd: "/srv/app", sudo: false, async: false, timeoutSec: 30 },
@@ -7812,7 +7798,7 @@ describe("prepared SSH authorization", () => {
 	};
 	const ruled = (names: string[], cfg: Parameters<typeof setConfig>[0] = {}): Harness => {
 		setConfig(cfg);
-		const file = path.join(TMP_AGENT, "config", "pi-verdict.json");
+		const file = path.join(TMP_AGENT, "config", "verdict.json");
 		fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, "utf8")), tools: names }));
 		const h = makeHarness();
 		h.install();

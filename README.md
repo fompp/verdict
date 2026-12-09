@@ -1,9 +1,9 @@
-# pi-verdict
+# verdict
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![pi extension](https://img.shields.io/badge/pi-extension-blueviolet)](https://pi.dev)
 
-**pi-verdict is a minimal permission gate for [pi](https://pi.dev) in the style of Claude Code's auto mode: every tool call gets checked before it runs — allow, deny, or ask you first.**
+**verdict is a minimal permission gate for [pi](https://pi.dev) in the style of Claude Code's auto mode: every tool call gets checked before it runs — allow, deny, or ask you first.**
 
 - Minimal — two TypeScript files, zero runtime dependencies, no build step
 - Built-in danger rules (each one's action configurable, with your own rules addable) and your own allow/deny rules settle the clear cases first, at zero latency
@@ -14,7 +14,7 @@
 
 pi has no built-in permission prompts — every tool call executes with the permissions of the pi process ([pi security docs](https://pi.dev/docs/latest/security)).
 
-pi-verdict adds the missing gate: a model decides whether each call should run, based on the conversation context and your intent.
+verdict adds the missing gate: a model decides whether each call should run, based on the conversation context and your intent.
 
 ## Why three states
 
@@ -41,33 +41,26 @@ Full statement in [docs/security-principles.md](docs/security-principles.md); th
 
 ## Quick start
 
-Published on the GitHub Package Registry as `@frapetti-dev/pi-verdict` (not npmjs.com). GitHub Packages requires an authenticated npm client even for public packages, so first point the scope at it and supply a token with `read:packages` — add to `~/.npmrc`:
-
-```
-@frapetti-dev:registry=https://npm.pkg.github.com
-//npm.pkg.github.com/:_authToken=${GITHUB_TOKEN}
-```
-
-(`GITHUB_TOKEN` here is a personal access token — classic or fine-grained with `read:packages` — exported in your shell, or hardcode it in `~/.npmrc` instead of the env-var form.)
+Published on npmjs.com as `@fompp/verdict`.
 
 ```bash
-# install from GitHub Packages (requires omp 19.2.1+):
-omp plugin install npm:@frapetti-dev/pi-verdict
+# install from npm (requires omp 19.2.1+):
+omp plugin install npm:@fompp/verdict
 
 # or directly from a checkout — try it once
-omp -e ./extensions/pi-verdict.ts
+omp -e ./extensions/verdict.ts
 
 ```
 
 ### Hosts
 
-pi-verdict requires [oh-my-pi](https://github.com/can1357/oh-my-pi) (omp) 19.2.1 or newer; it self-anchors to the agent tree it is installed in. Upstream Pi (`@earendil-works`) is no longer supported. Details: [docs/configuration.md](docs/configuration.md#host-notes-oh-my-pi).
+verdict requires [oh-my-pi](https://github.com/can1357/oh-my-pi) (omp) 19.2.1 or newer; it self-anchors to the agent tree it is installed in. Upstream Pi (`@earendil-works`) is no longer supported. Details: [docs/configuration.md](docs/configuration.md#host-notes-oh-my-pi).
 
 | | omp |
 |---|---|
-| install | `omp plugin install npm:@frapetti-dev/pi-verdict` |
-| extension copy | `~/.omp/plugins/node_modules/pi-verdict/` |
-| user rules | `~/.omp/agent/config/pi-verdict.json` |
+| install | `omp plugin install npm:@fompp/verdict` |
+| extension copy | `~/.omp/plugins/node_modules/verdict/` |
+| user rules | `~/.omp/agent/config/verdict.json` |
 | credential file (S0 hard deny) | `~/.omp/agent/auth.json` |
 
 - `/automode` — open the approval settings menu (opens at session scope; `←/→` change the selected row, `Tab` cycles the scope badge global · local · session, percent thresholds step with a bar, `a` shows every mode's settings); without a UI it prints the status
@@ -86,7 +79,7 @@ These three tools stay directly callable by the agent even with omp's `tools.com
 
 - script-aware asks — a command that runs a local script (`bun x.ts`, `python tool.py`, `./run.sh`, `source env.sh`) is judged with the script text as evidence; the ask dialog (95% wide on Tern) shows the script as a code block with a **View** button (`v` on ANSI) that opens a full-size scrollable viewer ([SC-1](docs/adjudication-rules.md#sc-1-local-script-detection) to [SC-7](docs/adjudication-rules.md#sc-7-viewing-the-code-in-the-ask-dialog))
 - `/grants [list|revoke <id>|revoke all]` — list the active permission grants or revoke them (bare call with a UI opens a menu); a revocation also tells the agent. While grants exist the footer shows a key segment with their count, and on omp the status bar shows `🔑 N` (`grantStatus` key, default on)
-- built-in rules are configurable (`dangerRules`, `pathRules` in `pi-verdict.json`, or the `danger rules & path tiers` page of `/verdict`): every danger rule and path tier takes the action `deny`, `ask` or `allow` (`allow` = no judgment, the classifier decides); `false` removes a built-in danger rule and `{"pattern": …}` adds your own. A permission grant naming the rule id (`verdict_grant` `rules`) or the path can lift a built-in deny. Example: `{"dangerRules": {"gh-release": "ask", "npm-publish": {"pattern": "\\bnpm\\s+publish\\b"}}, "pathRules": {"s0-secret": "ask"}}` ([RL-5](docs/adjudication-rules.md#rl-5-danger-rules), [PG-3](docs/adjudication-rules.md#pg-3-s0-secrets), [GR-5](docs/adjudication-rules.md#gr-5-coverage-check))
+- built-in rules are configurable (`dangerRules`, `pathRules` in `verdict.json`, or the `danger rules & path tiers` page of `/verdict`): every danger rule and path tier takes the action `deny`, `ask` or `allow` (`allow` = no judgment, the classifier decides); `false` removes a built-in danger rule and `{"pattern": …}` adds your own. A permission grant naming the rule id (`verdict_grant` `rules`) or the path can lift a built-in deny. Example: `{"dangerRules": {"gh-release": "ask", "npm-publish": {"pattern": "\\bnpm\\s+publish\\b"}}, "pathRules": {"s0-secret": "ask"}}` ([RL-5](docs/adjudication-rules.md#rl-5-danger-rules), [PG-3](docs/adjudication-rules.md#pg-3-s0-secrets), [GR-5](docs/adjudication-rules.md#gr-5-coverage-check))
 - `/automode-setup [global|local|session]` — draft the **root rule**, the classifier's single baseline policy, from this session and the project (also reachable from the `/automode` panel with `r`): the menu holds the generator inputs — `strictness` (`relaxed` / `balanced` / `strict`), `history` (this session's user messages and tool calls, never tool output), `codebase` (project docs, manifests, CI files and git remotes with credentials removed; secret and `denyPaths` files are skipped) and your `clarifications` (trusted instructions, never sent to the classifier) — and `g` generates. The session model drafts the policy (up to 3 attempts with a model critic, at most 4000 characters), you review the preview and save it to the session, project or global config; your `rules` apply on top of it and win on conflict ([RR-1](docs/adjudication-rules.md#rr-1-storage-and-resolution) to [RR-4](docs/adjudication-rules.md#rr-4-loop-and-review))
 - footer status (`footer` key): `full` = Nerd Font powerline blocks (gate state, risky settings, classifier model, verdict counters, badges), `compact` = one plain line, `off` = none; a switched-off gate always shows as `AUTO OFF · ungated`
 - mode chip in the prompt status bar (`modeStatus` key, default on): `🛡 AUTO` / `🌙 UNATT` / `👁 SUPV` / `⚠ OFF · ungated` through `setStatus`; on omp it appears in the status line's `status` segment, on pi it is hidden while the footer is on (the footer already shows the mode) and shown with `footer: "off"`
@@ -99,7 +92,7 @@ These three tools stay directly callable by the agent even with omp's `tools.com
 | `PI_AUTO_MODE_MODEL` | — | env form of the model flag |
 | `PI_AUTO_MODE_DEBUG=1` | off | env form of debug (flag wins) |
 
-### Configuration (`<agentDir>/config/pi-verdict.json`)
+### Configuration (`<agentDir>/config/verdict.json`)
 
 A minimal config (the first run writes a fuller starter template, including a starter `tools` allowlist and a starter `denyPaths` list):
 
@@ -123,18 +116,18 @@ Every key with its default, the approval modes, scopes (`session` > `local` > `g
 
 ### Jev decisions backend (experimental)
 
-1. Install a version that ships the adapter (v0.8+): `omp plugin install npm:@frapetti-dev/pi-verdict`
+1. Install a version that ships the adapter (v0.8+): `omp plugin install npm:@fompp/verdict`
 2. Pick a transport (both serve the same decisions wire contract):
    - **OpenRouter (default)**: run `/login openrouter` inside omp, or `export OPENROUTER_API_KEY=sk-or-v1...` in your shell
-   - **TypeSafe direct (official v1 API)**: grab a self-service key at console.typesafe.ai, then `export TYPESAFE_API_KEY=apikey_...` and `export PI_VERDICT_JEV_TRANSPORT=typesafe`
+   - **TypeSafe direct (official v1 API)**: grab a self-service key at console.typesafe.ai, then `export TYPESAFE_API_KEY=apikey_...` and `export VERDICT_JEV_TRANSPORT=typesafe`
 3. Point the classifier at jev (applies to new sessions)
-   - persistent: edit `~/.pi/agent/config/pi-verdict.json` outside pi and set `{ "classifierModel": "typesafe/jev-latest" }`
+   - persistent: edit `~/.pi/agent/config/verdict.json` outside pi and set `{ "classifierModel": "typesafe/jev-latest" }`
    - or try it once: `PI_AUTO_MODE_MODEL=typesafe/jev-latest pi`
 
 **Limits**:
 - **Transports**: OpenRouter decisions (default) or TypeSafe direct — on the TypeSafe transport per-call cost shows $0 (its API does not report it)
 - **Hosts**: pi and omp. On omp the model is registered by name and called directly, without omp's dispatch; it must never be selected as the session model (no text generation — selecting it warns) ([JV-5](docs/adjudication-rules.md#jv-5-omp-support), [JV-6](docs/adjudication-rules.md#jv-6-misuse-guard))
-- **Escape hatch**: `PI_VERDICT_JEV_URL` overrides the active transport's endpoint (OpenRouter's is an alpha API); it must be `https` (`http` only for localhost, 127.0.0.1, ::1), otherwise it is ignored and a warning is shown ([JV-2](docs/adjudication-rules.md#jv-2-transports-and-credentials))
+- **Escape hatch**: `VERDICT_JEV_URL` overrides the active transport's endpoint (OpenRouter's is an alpha API); it must be `https` (`http` only for localhost, 127.0.0.1, ::1), otherwise it is ignored and a warning is shown ([JV-2](docs/adjudication-rules.md#jv-2-transports-and-credentials))
 - **Approve dialog**: in the interactive TUI the ask prompt shows the code under review (bash command, write content, edit blocks) as a syntax-highlighted block, and — when the ask comes straight from jev — a theme-colored allow/ask/deny probability bar with its percentages centered above it (pill caps with `footer: "full"`), a confidence bar beneath it (fill colored against the `confidenceThreshold` floor, tick and `min N%` at the floor), and a `concern:` line (jev's risk category for the action, from a second `concern` question sent in the same request). Other hosts and RPC mode fall back to the plain-text confirm.
 
 jev's calibrated confidence is exactly what the confidence floor keys on — pair it with a second layer (`"confidenceThreshold": 50, "classifierFallbackModel": "anthropic/claude-haiku-4-5"`) so its low-confidence calls go to a deeper model instead of standing ([CS-1](docs/adjudication-rules.md#cs-1-confidence-floor)).
@@ -145,14 +138,14 @@ Requires pi ≥ 0.84. Works in interactive and non-interactive (`-p`/json/rpc) s
 
 | | three-state verdict | classifier sees context | fail direction | runtime deps |
 |---|---|---|---|---|
-| **pi-verdict** | ✅ allow / ask / deny | ✅ recent user intent + tool calls | **closed** (errors/timeout/bad output → deny; headless ask → deny) | **0** |
+| **verdict** | ✅ allow / ask / deny | ✅ recent user intent + tool calls | **closed** (errors/timeout/bad output → deny; headless ask → deny) | **0** |
 | [@czottmann/pi-automode](https://github.com/czottmann/pi-automode) | rules 3-state, classifier 2-state | ✅ budgeted transcript | closed | 1 |
 | [@zhushanwen/pi-permission](https://www.npmjs.com/package/@zhushanwen/pi-permission) | ✅ (outcome) | ❌ single-turn, no context | closed (→ ask) | 4 |
 | [@gotgenes/pi-permission-system](https://github.com/gotgenes/pi-packages) | ✅ deterministic only | — (no built-in classifier) | closed | 3 |
 
 Full landscape: [`research/pi-permission-landscape.md`](research/pi-permission-landscape.md) · convergence analysis with the closest architectural relative: [`research/pi-automode-convergence.md`](research/pi-automode-convergence.md).
 
-Honest framing: pi-automode and pi-verdict have **converged on the same architecture** (deny floor → user rules → classifier, fail-closed — see the convergence analysis). What remains distinct here: a classifier that can say `ask` (runtime human-in-the-loop, not just rule-declared), a built-in floor you can turn off (`builtinDenyFloor` — user sovereignty), a zero-dependency single file ([one readable file](extensions/pi-verdict.ts), still one file on purpose), and the measurement habit — every design decision in this repo is backed by shipped research.
+Honest framing: pi-automode and verdict have **converged on the same architecture** (deny floor → user rules → classifier, fail-closed — see the convergence analysis). What remains distinct here: a classifier that can say `ask` (runtime human-in-the-loop, not just rule-declared), a built-in floor you can turn off (`builtinDenyFloor` — user sovereignty), a zero-dependency single file ([one readable file](extensions/verdict.ts), still one file on purpose), and the measurement habit — every design decision in this repo is backed by shipped research.
 
 ## Pipeline
 

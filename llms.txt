@@ -1,6 +1,6 @@
-# pi-verdict
+# verdict
 
-> pi-verdict is a permission gate for the oh-my-pi (`omp`) and pi coding agents. Each tool call the agent makes is judged `allow`, `ask` (a human confirms) or `deny`. Deterministic rules run first; a classifier model judges the remaining gray zone. Another extension can register with the gate over the host's event bus. It can contribute pre-approved tools, classifier rules, danger rules and protected paths, and it can customize how the classifier judges the tools it owns. This file explains how to do that.
+> verdict is a permission gate for the oh-my-pi (`omp`) and pi coding agents. Each tool call the agent makes is judged `allow`, `ask` (a human confirms) or `deny`. Deterministic rules run first; a classifier model judges the remaining gray zone. Another extension can register with the gate over the host's event bus. It can contribute pre-approved tools, classifier rules, danger rules and protected paths, and it can customize how the classifier judges the tools it owns. This file explains how to do that.
 
 Normative spec: [docs/adjudication-rules.md](docs/adjudication-rules.md) (rules EX-1 to EX-7). User-facing reference: [docs/configuration.md#extension-contributions](docs/configuration.md#extension-contributions). Glossary: [CONTEXT.md](CONTEXT.md).
 
@@ -8,22 +8,22 @@ Normative spec: [docs/adjudication-rules.md](docs/adjudication-rules.md) (rules 
 
 There is no import and no package dependency. Communication runs over the host's shared, synchronous `pi.events` bus on two channels:
 
-- `pi-verdict:collect`: pi-verdict emits it (payload `{}`) at every session start, just before it reloads its rules.
-- `pi-verdict:contribute`: your extension emits it with its payload.
+- `verdict:collect`: verdict emits it (payload `{}`) at every session start, just before it reloads its rules.
+- `verdict:contribute`: your extension emits it with its payload.
 
 Answer every collect, so your contribution survives each session reset:
 
 ```ts
 export default function myExtension(pi) {
 	const payload = { source: "acme", tools: ["acme_status"] };
-	pi.events.on("pi-verdict:collect", () => pi.events.emit("pi-verdict:contribute", payload));
+	pi.events.on("verdict:collect", () => pi.events.emit("verdict:contribute", payload));
 }
 ```
 
-- You can also emit `pi-verdict:contribute` at any other time. It applies immediately, and payloads that arrive before the session reset are queued.
+- You can also emit `verdict:contribute` at any other time. It applies immediately, and payloads that arrive before the session reset are queued.
 - Emitting again with the same `source` replaces your previous contribution entirely; it is not merged.
 - A payload with every list empty and no `classifier` withdraws your contribution.
-- If pi-verdict is not installed, nobody listens, so the code above is safe to ship unconditionally. On a host without `pi.events` the feature is inert.
+- If verdict is not installed, nobody listens, so the code above is safe to ship unconditionally. On a host without `pi.events` the feature is inert.
 
 ## Payload (EX-2)
 
@@ -57,7 +57,7 @@ Limits and validation:
 | A general hint for the classifier ("acme_deploy to staging is routine") | `rules` |
 | Per-call judgment of your own tool, with criteria and live facts only you know | `classifier` |
 
-Prefer the narrowest key. Do not put a tool in both `tools` and `classifier.tools`: the allowlist decides first, so the hook never runs, and pi-verdict warns about it.
+Prefer the narrowest key. Do not put a tool in both `tools` and `classifier.tools`: the allowlist decides first, so the hook never runs, and verdict warns about it.
 
 ## Classifier customization (EX-5)
 
@@ -65,8 +65,8 @@ Use it when your tool's risk depends on its input or on live state that the gene
 
 ```ts
 export default function acme(pi) {
-	pi.events.on("pi-verdict:collect", () =>
-		pi.events.emit("pi-verdict:contribute", {
+	pi.events.on("verdict:collect", () =>
+		pi.events.emit("verdict:contribute", {
 			source: "acme",
 			classifier: {
 				tools: ["acme_deploy"],
@@ -131,7 +131,7 @@ Verdict report (EX-7):
 
 1. Pick a stable `source` id that matches `^[a-z0-9][a-z0-9-]{0,31}$`.
 2. Build the payload once, as a constant, or as a function of your current state.
-3. Register `pi.events.on("pi-verdict:collect", …)` in your extension's default export and emit `pi-verdict:contribute` from it.
+3. Register `pi.events.on("verdict:collect", …)` in your extension's default export and emit `verdict:contribute` from it.
 4. When your state changes mid-session, emit again with the full new payload.
 5. For `classifier`, return `undefined` whenever you have nothing specific to say, respect `signal`, and stay well under 5 s.
 6. Test the flow: start a session, check `/automode status` for your source, and make one call of your tool that reaches the classifier.

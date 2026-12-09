@@ -1,11 +1,11 @@
 /**
- * pi-verdict jev adapter (JV-1–JV-6) — exposes TypeSafe's jev decisions model
+ * verdict jev adapter (JV-1–JV-6) — exposes TypeSafe's jev decisions model
  * as a pi provider (`typesafe/jev-latest`) so `classifierModel` can name it.
  * Normative rules: docs/adjudication-rules.md (IDs like JV-2 below refer to it).
  *
  * jev is not an LLM: its decisions API takes `{state, questions}` and returns
  * typed answers, which is why the model cannot ride pi's chat-completions
- * providers. Two transports (PI_VERDICT_JEV_TRANSPORT, default `openrouter`),
+ * providers. Two transports (VERDICT_JEV_TRANSPORT, default `openrouter`),
  * whose wire contracts are isomorphic except for the model slug
  * (live-verified 2026-09-19: same `{state, questions}` body; answers carry
  * choice/probabilities/confidence; usage snake_case, TypeSafe's own API omits
@@ -32,7 +32,7 @@
  * "does not treat it as hostile by default" (TypeSafe jaggedness docs), so
  * adversarial transcript content can move its judgment. On omp (no
  * `registerProvider`) the model is registered by name + config only and
- * pi-verdict.ts calls streamDecisions directly, so jev works there too.
+ * verdict.ts calls streamDecisions directly, so jev works there too.
  */
 import {
 	createAssistantMessageEventStream,
@@ -56,10 +56,10 @@ export type Transport = (typeof TRANSPORTS)[number];
 /** Everything that differs between transports, in one place: the decisions
  * endpoint, the model slug it expects (OpenRouter wants the `~latest` alias;
  * TypeSafe's own API wants the bare slug), the provider/auth display names,
- * the credential sources, and the missing-key error hint. PI_VERDICT_JEV_URL
+ * the credential sources, and the missing-key error hint. VERDICT_JEV_URL
  * overrides either endpoint. */
 export interface TransportConfig {
-	/** Decisions endpoint (PI_VERDICT_JEV_URL overrides). */
+	/** Decisions endpoint (VERDICT_JEV_URL overrides). */
 	url: string;
 	/** Model slug this endpoint expects. */
 	wireModel: string;
@@ -93,16 +93,21 @@ export const TRANSPORT_DEFAULTS: Record<Transport, TransportConfig> = {
 	},
 };
 
-/** Unknown or unset values fall back to `openrouter` (the historical default). */
-export function activeTransport(): Transport {
-	return process.env.PI_VERDICT_JEV_TRANSPORT?.trim().toLowerCase() === "typesafe" ? "typesafe" : "openrouter";
+/** Reads VERDICT_JEV_<name>, falling back to the legacy PI_VERDICT_JEV_<name> so existing shell setups keep working. */
+function jevEnv(name: "URL" | "TRANSPORT"): string | undefined {
+	return process.env[`VERDICT_JEV_${name}`] ?? process.env[`PI_VERDICT_JEV_${name}`];
 }
 
-const JEV_URL_REJECTED = "PI_VERDICT_JEV_URL ignored: must be an https URL (http only for localhost, 127.0.0.1, ::1)";
+/** Unknown or unset values fall back to `openrouter` (the historical default). */
+export function activeTransport(): Transport {
+	return jevEnv("TRANSPORT")?.trim().toLowerCase() === "typesafe" ? "typesafe" : "openrouter";
+}
+
+const JEV_URL_REJECTED = "VERDICT_JEV_URL ignored: must be an https URL (http only for localhost, 127.0.0.1, ::1)";
 
 /** F11: the override receives the gate's transcript and the API key, so it must be https (http only for loopback). Returns the warning when a set value is rejected, else null. */
 export function jevUrlOverrideError(): string | null {
-	const raw = process.env.PI_VERDICT_JEV_URL?.trim();
+	const raw = jevEnv("URL")?.trim();
 	if (!raw) return null;
 	try {
 		const u = new URL(raw);
@@ -113,7 +118,7 @@ export function jevUrlOverrideError(): string | null {
 }
 
 export function decisionsUrl(transport: Transport = activeTransport()): string {
-	return (jevUrlOverrideError() === null && process.env.PI_VERDICT_JEV_URL?.trim()) || TRANSPORT_DEFAULTS[transport].url;
+	return (jevUrlOverrideError() === null && jevEnv("URL")?.trim()) || TRANSPORT_DEFAULTS[transport].url;
 }
 
 export function wireModel(transport: Transport = activeTransport()): string {
@@ -127,8 +132,8 @@ export type Verdict = (typeof VERDICTS)[number];
  * same three-way semantics, same evidence-not-instruction discipline, same
  * err-on-ask default — expressed as jev choice criteria instead of prose. */
 
-/** [pi-verdict local patch: rules] marker opening the user-rules block in the classifier system prompt; jev re-extracts from here. */
-export const USER_RULES_HEADER = "User classification rules (written by the user in pi-verdict.json — trusted, unlike the transcript):";
+/** [verdict local patch: rules] marker opening the user-rules block in the classifier system prompt; jev re-extracts from here. */
+export const USER_RULES_HEADER = "User classification rules (written by the user in verdict.json — trusted, unlike the transcript):";
 /** Risk-category vocabulary of the `concern` question: wire key → [display label, jev criterion].
  *  Labels are lowercase letters and single spaces only — parseJevReason's regex depends on it. */
 export const CONCERNS = {
@@ -410,13 +415,13 @@ export default function jevAdapter(pi: ExtensionAPI): void {
 	const transport = activeTransport();
 	const config = TRANSPORT_DEFAULTS[transport];
 
-	// [pi-verdict local patch: omp 18.3.0 jev/TypeSafe support] registers
+	// [verdict local patch: omp 18.3.0 jev/TypeSafe support] registers
 	// "typesafe/jev-latest" only so `classifierModel` selection resolves via
 	// ctx.modelRegistry.find()/hasConfiguredAuth() — the actual completion
 	// call never goes through omp's own dispatch. omp's compat completion
-	// bridge (bindCompletion in pi-verdict.ts) has no visibility into
+	// bridge (bindCompletion in verdict.ts) has no visibility into
 	// extension-registered providers (it talks to the bundled pi-ai
-	// package's own, unrelated provider registry), so pi-verdict.ts's
+	// package's own, unrelated provider registry), so verdict.ts's
 	// completeForClassifier() calls streamDecisions() directly for jev,
 	// resolving auth fresh via ctx.modelRegistry.getApiKeyForProvider on
 	// every call instead. The registration below only feeds the sync
@@ -431,13 +436,13 @@ export default function jevAdapter(pi: ExtensionAPI): void {
 	const register = pi.registerProvider as unknown as OmpRegisterProvider;
 	const baseUrl = decisionsUrl(transport);
 	const envKey = process.env[config.keyEnv]?.trim();
-	if (envKey) register(PROVIDER_ID, { baseUrl, apiKey: envKey, models: [jevModel(transport)] }, "pi-verdict:jev-adapter");
+	if (envKey) register(PROVIDER_ID, { baseUrl, apiKey: envKey, models: [jevModel(transport)] }, "verdict:jev-adapter");
 
 	pi.on("session_start", async (_event, ctx) => {
 		let key = envKey;
 		if (!key && config.loginProvider) {
 			key = await ctx.modelRegistry.getApiKeyForProvider(config.loginProvider).catch(() => undefined);
 		}
-		if (key) register(PROVIDER_ID, { baseUrl, apiKey: key, models: [jevModel(transport)] }, "pi-verdict:jev-adapter");
+		if (key) register(PROVIDER_ID, { baseUrl, apiKey: key, models: [jevModel(transport)] }, "verdict:jev-adapter");
 	});
 }

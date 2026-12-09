@@ -1,8 +1,8 @@
 # Security Design Principles
 
-This document states the security design principles behind pi-verdict and how they map to what is actually shipped. It complements the [pipeline](../README.md#pipeline) section in the README; the rules each principle rests on are in [adjudication-rules.md](adjudication-rules.md), listed under `Enforced by:`. Where a principle describes a direction rather than shipped behavior, it says so explicitly — this document deliberately makes no claims the implementation does not back.
+This document states the security design principles behind verdict and how they map to what is actually shipped. It complements the [pipeline](../README.md#pipeline) section in the README; the rules each principle rests on are in [adjudication-rules.md](adjudication-rules.md), listed under `Enforced by:`. Where a principle describes a direction rather than shipped behavior, it says so explicitly — this document deliberately makes no claims the implementation does not back.
 
-pi-verdict is a **fail-closed, layered permission gate** for coding agents. It is not a sandbox and does not attempt to formally prove that arbitrary agent-generated programs are safe.
+verdict is a **fail-closed, layered permission gate** for coding agents. It is not a sandbox and does not attempt to formally prove that arbitrary agent-generated programs are safe.
 
 ## Principles
 
@@ -76,7 +76,7 @@ Enforced by: [MD-1](adjudication-rules.md#md-1-modes-and-verdict-sets), [PR-1](a
 
 ### 11. A permission gate, not a sandbox
 
-pi-verdict makes tool authorization safer and more explainable; it provides no OS-level isolation. For strong guarantees, stack it with what it deliberately is not: OS sandboxing, container isolation, filesystem/network restrictions, least-privilege execution. The strongest model is a *policy gate + semantic adjudication + technical isolation* — never any single mechanism.
+verdict makes tool authorization safer and more explainable; it provides no OS-level isolation. For strong guarantees, stack it with what it deliberately is not: OS sandboxing, container isolation, filesystem/network restrictions, least-privilege execution. The strongest model is a *policy gate + semantic adjudication + technical isolation* — never any single mechanism.
 
 Enforced by: none — a stated non-goal; the documented limits of path analysis are in [PG-6](adjudication-rules.md#pg-6-commands-are-not-path-graded) and [PP-2](adjudication-rules.md#pp-2-candidate-extraction).
 
@@ -113,6 +113,6 @@ Enforced by: none — a stated non-goal; the documented limits of path analysis 
               allow / ask / deny     (ask → human; non-interactive → deny)
 ```
 
-Optionally stacked *outside* the gate: OS sandboxing / container / filesystem & network restrictions — pi-verdict complements isolation, it does not replace it.
+Optionally stacked *outside* the gate: OS sandboxing / container / filesystem & network restrictions — verdict complements isolation, it does not replace it.
 
 > **Core principle: deterministic controls for what must never be allowed, LLMs for what syntax alone cannot decide, technical isolation to limit the consequences of inevitable mistakes.**

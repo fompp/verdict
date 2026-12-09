@@ -1,12 +1,12 @@
 {
-	"name": "@frapetti-dev/pi-verdict",
-	"version": "2.2.2",
+	"name": "@fompp/verdict",
+	"version": "2.3.0",
 	"description": "A minimal permission gate for omp in the style of Claude Code's auto mode",
 	"author": "frapetti-dev (https://github.com/frapetti-dev)",
 	"type": "module",
-	"main": "extensions/pi-verdict.ts",
+	"main": "extensions/verdict.ts",
 	"files": [
-		"extensions/pi-verdict.ts",
+		"extensions/verdict.ts",
 		"extensions/jev-adapter.ts",
 		"README.md",
 		"llms.txt",
@@ -33,14 +33,12 @@
 	],
 	"repository": {
 		"type": "git",
-		"url": "git+https://github.com/frapetti-dev/pi-verdict.git"
+		"url": "git+https://github.com/fompp/verdict.git"
 	},
-	"homepage": "https://github.com/frapetti-dev/pi-verdict#readme",
-	"bugs": "https://github.com/frapetti-dev/pi-verdict/issues",
+	"homepage": "https://github.com/fompp/verdict#readme",
+	"bugs": "https://github.com/fompp/verdict/issues",
 	"license": "MIT",
-	"publishConfig": {
-		"registry": "https://npm.pkg.github.com"
-	},
+	"publishConfig": { "access": "public" },
 	"pi": {
 		"extensions": [
 			"./extensions"

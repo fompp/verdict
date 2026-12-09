@@ -1,6 +1,6 @@
-# pi-verdict
+# verdict
 
-The glossary of pi-verdict, a permission gate for coding-agent tool calls built from a deterministic rule layer and a model classifier. It defines terms only; behavior is specified in [docs/adjudication-rules.md](docs/adjudication-rules.md), whose rule IDs each entry links to.
+The glossary of verdict, a permission gate for coding-agent tool calls built from a deterministic rule layer and a model classifier. It defines terms only; behavior is specified in [docs/adjudication-rules.md](docs/adjudication-rules.md), whose rule IDs each entry links to.
 
 ## Language
 
