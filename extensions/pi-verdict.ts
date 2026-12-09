@@ -86,7 +86,7 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI, ExtensionContext, ExtensionTheme as Theme } from "@oh-my-pi/pi-coding-agent";
 import type { Context } from "@oh-my-pi/pi-ai";
-import { jsx, signal, type JSXNode, type KeyEvent, type UiEvent } from "@oh-my-pi/pi-tui";
+import { computed, jsx, signal, type JSXNode, type KeyEvent, type UiEvent } from "@oh-my-pi/pi-tui";
 import { activeTransport, type JevReason, jevUrlOverrideError, OMP_OPENROUTER_API_ID, parseJevConfidence, parseJevReason, PROVIDER_ID as JEV_PROVIDER_ID, streamDecisions, TRANSPORT_DEFAULTS, USER_RULES_HEADER, VERDICT_CHOICES_PREFIX, VERDICT_CRITERIA_MARKER } from "./jev-adapter";
 
 // ============================================================================
@@ -3868,12 +3868,51 @@ export interface DialogRoot {
 	handleNativeEvent?(e: UiEvent): void;
 }
 
+/** A settings menu: its `prefs` props, re-read on every refresh, plus the dialog handlers. */
+export interface PrefsRoot extends DialogRoot {
+	prefsProps(): Record<string, unknown>;
+}
+
 /** Mounts a dialog builder: `tui.requestRender` is the mount's refresh; the describe context is constant (omp always has every node kind). */
 export function mountDialog(ui: { size(): { columns: number } }, build: (tui: { requestRender(): void }) => DialogRoot): JSXNode {
 	const cx: DescribeCtx = { cols: ui.size().columns, dark: true, reduceMotion: false, supports: () => true, feature: () => false };
 	return mount((refresh) => {
 		const root = build({ requestRender: refresh });
 		return { describe: () => root.describe(cx), handleKey: (k) => root.handleKey(k), handlePaste: (t) => root.handlePaste?.(t), handleEvent: (e) => root.handleNativeEvent?.(e) };
+	});
+}
+
+/**
+ * Mounts a settings menu with its `prefs` node as the view root. Tern draws `prefs` only as a page in `main` or bare in `layer`;
+ * omp puts it bare in `layer` only when it is the lone root of a fullscreen custom view (open it with NATIVE_SCREEN_OVERLAY).
+ * Nested in a `col` inside an overlay card it draws as an empty dialog.
+ */
+export function mountPrefs(build: (tui: { requestRender(): void }) => PrefsRoot): JSXNode {
+	const tick = signal(0);
+	const root = build({ requestRender: () => tick.update((v) => v + 1) });
+	const props = computed(() => {
+		tick();
+		return root.prefsProps();
+	});
+	const prop = (name: string) => () => props()[name];
+	return jsx("prefs", {
+		title: prop("title"),
+		pages: prop("pages"),
+		page: prop("page"),
+		lead: prop("lead"),
+		sections: prop("sections"),
+		focus: prop("focus"),
+		editing: prop("editing"),
+		onKey: (key: KeyEvent) => {
+			if (key.kind === "release") return false;
+			root.handleKey(key);
+			return true;
+		},
+		onPaste: (p: { text: string }) => {
+			root.handlePaste?.(p.text);
+			return true;
+		},
+		onEvent: (e: UiEvent) => root.handleNativeEvent?.(e),
 	});
 }
 
@@ -3993,7 +4032,7 @@ export function tnFramed(kids: readonly TspNode[], gap: "sm" | "md" | "lg"): Tsp
 const NATIVE_MD_OVERLAY = { overlay: true } as const;
 /** Approval dialog overlay (the dialog holds a command or code diff and the script files it runs). */
 const NATIVE_WIDE_OVERLAY = { overlay: true } as const;
-/** Full-pane viewer. */
+/** Full-pane view: viewers, and the settings menus' prefs root (omp then places it bare in Tern's layer). */
 const NATIVE_SCREEN_OVERLAY = { overlay: true, fullscreen: true } as const;
 interface RadioGlyphs {
 	on: string;
@@ -4151,7 +4190,7 @@ function stepPercent(cur: string, delta: number, allowInherit: boolean): string 
  * list pages with inline add/edit, per-row descriptions, and a scope badge in the title border cycled with Tab.
  * All state lives in the controller; rows are re-read on every render and keypress.
  */
-export function buildSettingsMenu(tui: { requestRender(): void }, ctl: MenuController, done: () => void): DialogRoot {
+export function buildSettingsMenu(tui: { requestRender(): void }, ctl: MenuController, done: () => void): PrefsRoot {
 	let scope = ctl.scope;
 	let page: string | null = null;
 	let index = 0;
@@ -4256,7 +4295,7 @@ export function buildSettingsMenu(tui: { requestRender(): void }, ctl: MenuContr
 	const nativeWarning = (text: string): string => (text === WARN_APPLY ? "press Apply to commit" : text === WARN_CONFIRM ? "activate again to confirm" : text === WARN_REMOVE ? "clear the value again to remove" : text);
 	type PrefRow = Record<string, unknown>;
 	type PrefSection = { id: string; title: string; rows: PrefRow[] };
-	const describePrefs = (): TspNode => {
+	const prefsProps = (): Record<string, unknown> => {
 		const { rs, row: selected } = current();
 		const pages = [
 			{ id: "__main", label: ctl.title, ...(ctl.icon ? { icon: ctl.icon } : {}) },
@@ -4346,8 +4385,9 @@ export function buildSettingsMenu(tui: { requestRender(): void }, ctl: MenuContr
 			focus: selected && selected.kind !== "section" ? selected.id : null,
 			editing: editing ? { row: editing.id, draft: editing.input.value, cursor: editing.input.cursor } : null,
 		};
-		return tn("prefs", props);
+		return props;
 	};
+	const describePrefs = (): TspNode => tn("prefs", prefsProps());
 	/** Move the selection onto row `id` (when selectable); returns the row. */
 	const selectRow = (id: string): MenuRow | undefined => {
 		const rs = ctl.rows(scope, page);
@@ -4454,6 +4494,7 @@ export function buildSettingsMenu(tui: { requestRender(): void }, ctl: MenuContr
 
 	return {
 		describe: describePrefs,
+		prefsProps,
 		handleNativeEvent: nativeEvent,
 		handlePaste(text: string): void {
 			if (!editing) return;
@@ -7772,11 +7813,11 @@ export default function autoMode(pi: ExtensionAPI, deps: AutoModeDeps = {}) {
 			hotkeyHint: "a all modes · r root rule · f forget approvals",
 		};
 		await ctx.ui.custom<"closed" | undefined>(
-			(tui, _theme, _kb, done) => {
+			(_tui, _theme, _kb, done) => {
 				closeMenu = () => done("closed");
-				return mountDialog(tui, (t) => buildSettingsMenu(t, ctl, () => done("closed")));
+				return mountPrefs((t) => buildSettingsMenu(t, ctl, () => done("closed")));
 			},
-			NATIVE_MD_OVERLAY,
+			NATIVE_SCREEN_OVERLAY,
 		);
 		if (openRoot) await openRootRuleMenu(ctx);
 	}
@@ -8037,11 +8078,11 @@ export default function autoMode(pi: ExtensionAPI, deps: AutoModeDeps = {}) {
 				hotkeyHint: "g generate",
 			};
 			await ctx.ui.custom<"closed" | undefined>(
-				(tui, _theme, _kb, done) => {
+				(_tui, _theme, _kb, done) => {
 					closeMenu = () => done("closed");
-					return mountDialog(tui, (t) => buildSettingsMenu(t, ctl, () => done("closed")));
+					return mountPrefs((t) => buildSettingsMenu(t, ctl, () => done("closed")));
 				},
-				NATIVE_MD_OVERLAY,
+				NATIVE_SCREEN_OVERLAY,
 			);
 			const pending = takePending();
 			if (!pending) return;
@@ -8427,10 +8468,10 @@ export default function autoMode(pi: ExtensionAPI, deps: AutoModeDeps = {}) {
 			},
 		};
 		await ctx.ui.custom<"closed" | undefined>(
-			(tui, _theme, _kb, done) => {
-				return mountDialog(tui, (t) => buildSettingsMenu(t, ctl, () => done("closed")));
+			(_tui, _theme, _kb, done) => {
+				return mountPrefs((t) => buildSettingsMenu(t, ctl, () => done("closed")));
 			},
-			NATIVE_MD_OVERLAY,
+			NATIVE_SCREEN_OVERLAY,
 		);
 		await Promise.all(pendingOps);
 	}
@@ -9456,10 +9497,10 @@ export default function autoMode(pi: ExtensionAPI, deps: AutoModeDeps = {}) {
 								},
 							};
 							await ctx.ui.custom<"closed" | undefined>(
-								(tui, _theme, _kb, done) => {
-									return mountDialog(tui, (t) => buildSettingsMenu(t, ctl, () => done("closed")));
+								(_tui, _theme, _kb, done) => {
+									return mountPrefs((t) => buildSettingsMenu(t, ctl, () => done("closed")));
 								},
-								NATIVE_MD_OVERLAY,
+								NATIVE_SCREEN_OVERLAY,
 							);
 							report("prefs", "closed");
 						},

@@ -6082,7 +6082,7 @@ describe("Tern-native UI (TSP)", () => {
 	/** The mounted dialog root seen through the old component calls. */
 	interface NativeComponent { describe(_cx?: unknown): Snap; handleNativeEvent(e: unknown): void; handleInput(raw: string): void }
 	const mounted = (root: UiNode): NativeComponent => ({
-		describe: () => toTsp(root).c[0] as Snap,
+		describe: () => (root.kind === "prefs" ? toTsp(root) : toTsp(root).c[0]) as Snap,
 		handleNativeEvent: (e) => void root.handlers.onEvent!(e as UiEvent),
 		handleInput: (raw) => sendRaw(root, raw),
 	});
@@ -6309,6 +6309,26 @@ describe("Tern-native UI (TSP)", () => {
 			await h.commands.verdict.handler(arg, h.ctx);
 			return run;
 		};
+
+		test("the menus mount the prefs node as the fullscreen view root, so omp places it bare in Tern's layer", async () => {
+			const h = session({});
+			await liveProbe(h);
+			for (const cmd of ["verdict", "automode"]) {
+				let root: UiNode | undefined;
+				let options: unknown;
+				h.ctx.ui.custom = async (factory: DialogFactory, o: unknown) => {
+					options = o;
+					const { promise, resolve } = Promise.withResolvers<unknown>();
+					root = factory(hostUi, fakeTheme, undefined, resolve);
+					press(root, "escape");
+					return promise;
+				};
+				await h.commands[cmd].handler("", h.ctx);
+				expect(root?.kind).toBe("prefs");
+				expect(options).toEqual(NATIVE_SCREEN);
+				expect(JSON.stringify(root!.props().sections)).toContain('"id":"__scope"');
+			}
+		});
 
 		test("describe lists the pages and a scope row; scope + choice changes write the session override", async () => {
 			const h = session({});

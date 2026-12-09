@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/lang/zh-CN/
 
 ## [Unreleased]
 
+## [2.2.2] - 2026-12-09
+
+### Fixed
+
+- `/verdict`, `/automode`, `/automode-setup` and the `/verdict-debug` prefs entry no longer open an empty dialog in Tern: the settings menus now mount their `prefs` node as the root of a fullscreen custom view (`mountPrefs`, `NATIVE_SCREEN_OVERLAY`) so omp places it bare in Tern's layer, instead of nesting it in a `col` inside an overlay card where Tern drew it with zero height. Rows, keys and events are unchanged; in a plain terminal the menus now open fullscreen like omp's own `/settings`.
+
 ## [2.2.1] - 2026-12-03
 
 ### Fixed
