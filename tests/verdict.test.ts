@@ -13,7 +13,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { createHash } from "node:crypto";
-import autoMode, { adjudicate, anchorDenyPaths, approvalKey, approveCodeMarkdown, BASH_MAX_MATCH_LEN, bindCompletion, buildChoiceScreen, collectProjectContext, declineDetail, detectLocalScripts, displaySafe, EXPLAIN_GATE_DEFAULT_PROMPT, grantLine, grantRevokeScreen, grantsScreen, renderFooter, renderJevBar, resolveAgentDir, RULE_SAVE_CHOICE, ruleReviewScreen, ruleSaveScreen, SessionState, settingsChangeScreen, settingValueLines, statusNode, trustScreen, verdictLabelNode, type ChoiceScreenSpec } from "../extensions/verdict.ts";
+import autoMode, { adjudicate, anchorDenyPaths, approvalKey, approveCodeMarkdown, BASH_MAX_MATCH_LEN, bindCompletion, buildChoiceScreen, collectProjectContext, declineDetail, detectLocalScripts, displaySafe, EXPLAIN_GATE_DEFAULT_PROMPT, grantLine, grantRevokeScreen, grantsScreen, renderFooter, renderJevBar, resolveAgentDir, RULE_SAVE_CHOICE, ruleReviewScreen, ruleSaveScreen, SessionState, settingsChangeScreen, settingValueLines, statusNode, trustScreen, verdictLabelNode, withNeedsYouCard, type ChoiceScreenSpec } from "../extensions/verdict.ts";
 import { migrateLegacyFiles, prettyJson, prettyShell } from "../extensions/verdict.ts";
 import { USER_RULES_HEADER } from "../extensions/jev-adapter.ts";
 import { COLLECT_CHANNEL, CONTRIBUTE_CHANNEL, parseContribution, parseCustomization, runCustomizer, type VerdictReport } from "../extensions/verdict.ts";
@@ -7988,5 +7988,40 @@ describe("prepared SSH authorization", () => {
 		} finally {
 			await root.handlers.session_shutdown({}, root.ctx);
 		}
+	});
+});
+
+describe("withNeedsYouCard", () => {
+	async function capture(term: string, run: () => Promise<unknown>): Promise<string[]> {
+		const out: string[] = [];
+		const { write } = process.stdout;
+		const tty = process.stdout.isTTY;
+		const prev = process.env.TERM_PROGRAM;
+		process.stdout.write = ((s: string) => (out.push(s), true)) as typeof process.stdout.write;
+		(process.stdout as { isTTY?: boolean }).isTTY = true;
+		process.env.TERM_PROGRAM = term;
+		try {
+			await run().catch(() => {});
+		} finally {
+			process.stdout.write = write;
+			(process.stdout as { isTTY?: boolean }).isTTY = tty;
+			if (prev === undefined) delete process.env.TERM_PROGRAM;
+			else process.env.TERM_PROGRAM = prev;
+		}
+		return out;
+	}
+
+	test("raises a child card while the dialog waits and clears it even when the dialog throws", async () => {
+		const out = await capture("tern", () => withNeedsYouCard("permission", "Run\ncmd?", async () => { throw new Error("closed"); }));
+		const id = /id=([^:]+):/.exec(out[0] ?? "")?.[1];
+		expect(id).toMatch(/^fompp-verdict\.\d+$/);
+		expect(out).toEqual([
+			`\x1b]7501;state=blocked:id=${id}:kind=permission:msg=${Buffer.from("Run cmd?").toString("base64")}\x1b\\`,
+			`\x1b]7501;state=clear:id=${id}\x1b\\`,
+		]);
+	});
+
+	test("writes nothing outside Tern", async () => {
+		expect(await capture("vscode", () => withNeedsYouCard("question", "x", async () => 1))).toEqual([]);
 	});
 });

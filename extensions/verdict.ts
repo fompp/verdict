@@ -6071,6 +6071,28 @@ export function buildApproveDialog(
 	}
 }
 
+/** Tern needs-you card (OSC 7501 Program Status, Tern 0.9.52+) while a custom dialog waits: omp 19.5 reports its host dialogs itself, never `ctx.ui.custom`. */
+export type CardKind = "permission" | "question" | "auth";
+
+let nextCard = 0;
+// shortcut: raw stdout, not pi-tui's ordered writer (exported only from the internal subpath @oh-my-pi/pi-tui/driver/session); switch if omp exports it from the package root.
+const osc7501 = (body: string) => process.stdout.write(`\x1b]7501;${body}\x1b\\`);
+
+export async function withNeedsYouCard<T>(kind: CardKind, msg: string, wait: () => Promise<T>): Promise<T> {
+	// Non-TTY stdout = RPC/print mode, where stdout is a data channel.
+	if (process.env.TERM_PROGRAM !== "tern" || !process.stdout.isTTY) return wait();
+	// Child id: omp owns and rewrites the root record; `app` (icon) is inherited from it.
+	const id = `fompp-verdict.${++nextCard}`;
+	// msg must be one line (any control character voids the report) and ≤2048 UTF-8 bytes.
+	const line = [...msg.replace(/[\s\x00-\x1f\x7f-\x9f]+/g, " ").trim()].slice(0, 200).join("");
+	osc7501(`state=blocked:id=${id}:kind=${kind}:msg=${Buffer.from(line).toString("base64")}`);
+	try {
+		return await wait();
+	} finally {
+		osc7501(`state=clear:id=${id}`);
+	}
+}
+
 /** Rich dialog when the host supports `ui.custom` (interactive TUI); undefined otherwise
  *  (no `custom`, modules unavailable, or RPC mode, whose `custom()` returns undefined unrun).
  *  `signal` closes a shown dialog (custom has no signal option, so cancellation goes through
@@ -6086,12 +6108,12 @@ async function pickAsk(ui: UiContext, spec: ApproveDialogSpec, signal?: AbortSig
 	const initialExpanded = canToggle ? ui.getToolsExpanded() : undefined;
 	const shown: ApproveDialogSpec = canToggle ? { ...spec, expansion: { get: () => ui.getToolsExpanded(), toggle: () => ui.setToolsExpanded(!ui.getToolsExpanded()) } } : spec;
 	try {
-		const r = await ui.custom<AskPick | undefined>((tui, theme, _kb, done) => {
+		const r = await withNeedsYouCard("permission", spec.title, () => ui.custom<AskPick | undefined>((tui, theme, _kb, done) => {
 			finish = done;
 			const view = mountDialog(tui, (t) => buildApproveDialog(t, theme, shown, done));
 			if (signal?.aborted) queueMicrotask(() => done(undefined));
 			return view;
-		}, NATIVE_WIDE_OVERLAY);
+		}, NATIVE_WIDE_OVERLAY));
 		return isAskPick(r) ? r : undefined;
 	} finally {
 		signal?.removeEventListener("abort", onAbort);
@@ -6323,14 +6345,14 @@ async function pickNative(ui: UiContext, spec: ChoiceScreenSpec, signal?: AbortS
 	const onAbort = (): void => finish?.(undefined);
 	signal?.addEventListener("abort", onAbort, { once: true });
 	try {
-		const picked = await ui.custom<string | undefined>(
+		const picked = await withNeedsYouCard("question", spec.head, () => ui.custom<string | undefined>(
 			(tui, theme, _kb, done) => {
 				ran = true;
 				finish = done;
 				return mountDialog(tui, (t) => buildChoiceScreen(t, spec, done, radioGlyphs(theme)));
 			},
 			NATIVE_MD_OVERLAY,
-		);
+		));
 		return ran ? picked : null;
 	} finally {
 		signal?.removeEventListener("abort", onAbort);
