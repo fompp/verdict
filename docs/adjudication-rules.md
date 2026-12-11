@@ -654,11 +654,11 @@ Pinned by: grant invitation (PR-10) › invite row on a gray ask: call allowed, 
 
 #### SG-1: Identity and off
 
-A call is a subagent call when the omp context carries `agent.kind === "sub"`; pi never has one. With `subagentGate: "off"` the gate is inert in subagents: their calls pass ungated, while the root session stays gated. The default is `auto` (SG-3), so subagent calls run the full pipeline unless the user opts out. Approval mode `off` (MD-2) still applies first.
+A call is a subagent call when the omp context carries `agent.kind === "sub"`; pi never has one. With `subagentGate: "off"` the gate is inert in subagents: their calls pass ungated, while the root session stays gated. The default is `auto` (SG-3), so subagent calls run the full pipeline unless the user opts out. The root session's effective `subagentGate` (session > local > global > default) governs every subagent in the process; a subagent's own config value applies only when no root session is running. Approval mode `off` (MD-2) still applies first.
 
 Why: a default of `off` let any call, including one the root session would have been asked about, pass unchecked once it was delegated to a subagent (`task` is on the starter `tools` allowlist); `auto` keeps the gate in force with nobody to prompt, and `off` stays an explicit opt-out.
 Code: `subagentIdentity`, the `tool_call` handler in `autoMode`
-Pinned by: subagent gate (omp ctx.agent.kind = sub) › off: the gate is inert in subagents (the root stays gated); subagent gate (omp ctx.agent.kind = sub) › default is auto: a fresh config gates subagents without prompting
+Pinned by: subagent gate (omp ctx.agent.kind = sub) › off: the gate is inert in subagents (the root stays gated); subagent gate (omp ctx.agent.kind = sub) › default is auto: a fresh config gates subagents without prompting; subagent gate (omp ctx.agent.kind = sub) › the root session's subagentGate override governs subagents: session normal over global auto prompts the root UI; subagent gate (omp ctx.agent.kind = sub) › the root session's subagentGate override governs subagents: session auto over global normal never prompts
 
 #### SG-2: normal
 
@@ -736,11 +736,11 @@ Pinned by: /verdict config editor › local: first add copies the global list, n
 
 #### CF-5: Session scope
 
-Session overrides live in `<agentDir>/config/verdict-sessions/<sessionId>.json` (a session id outside `[A-Za-z0-9._-]` is kept in memory only). A session file may set only `SESSION_KEYS` — `mode`, `confidenceThreshold`, the four jev thresholds, `unattendedDenyPaths`, `unattendedOmpDir`, `classifierFallbackMode`, `builtinDenyFloor`, `gateOmpDir`, `footer`, `modeStatus`, `grantStatus` — the rule maps `dangerRules` and `pathRules` (merged per id over local and global, CF-4), and `ruleAdditions`, whose `allow`, `deny`, `denyPaths`, `tools` and `rules` lists APPEND to the merged lists, and `grants`, the active permission grants (GR-6). Any other key is skipped with a warning. Precedence for every session key is session > local > global > default. The 50 newest session files are kept; new and forked sessions start without overrides.
+Session overrides live in `<agentDir>/config/verdict-sessions/<sessionId>.json` (a session id outside `[A-Za-z0-9._-]` is kept in memory only). A session file may set only `SESSION_KEYS` — `mode`, `confidenceThreshold`, the four jev thresholds, `unattendedDenyPaths`, `unattendedOmpDir`, `classifierFallbackMode`, `builtinDenyFloor`, `gateOmpDir`, `footer`, `modeStatus`, `grantStatus`, `subagentGate` — the rule maps `dangerRules` and `pathRules` (merged per id over local and global, CF-4), and `ruleAdditions`, whose `allow`, `deny`, `denyPaths`, `tools` and `rules` lists APPEND to the merged lists, and `grants`, the active permission grants (GR-6). Any other key is skipped with a warning. Precedence for every session key is session > local > global > default. The 50 newest session files are kept; new and forked sessions start without overrides.
 
 Why: the right value differs per project and per session; the session file is kept apart from the audit directory and the trust store.
 Code: `SESSION_KEYS`, `sanitizeSessionRaw`, `applyRuleAdditions`, `writeSessionOverrides`, `pruneSessionOverrides`, `settingSourcesOf`
-Pinned by: approval modes › scopes › session beats user config, persists per session id, and survives a session_start; /verdict config editor › session scope: add lands in ruleAdditions; inherited global entries show tagged and the cursor skips them; session-scoped switches (menu redesign) › a session file with a non-boolean gateOmpDir keeps the gate on and reports a skip
+Pinned by: approval modes › scopes › session beats user config, persists per session id, and survives a session_start; /verdict config editor › session scope: add lands in ruleAdditions; inherited global entries show tagged and the cursor skips them; session-scoped switches (menu redesign) › a session file with a non-boolean gateOmpDir keeps the gate on and reports a skip; approval modes › scopes › /automode panel sets subagentGate per session (omp only); approval modes › scopes › without omp the /automode panel has no subagent row
 
 #### CF-6: Invalid values
 

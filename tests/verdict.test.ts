@@ -157,6 +157,7 @@ function makeHarness(cwd: string = "/proj", opts?: { ompRegistry?: boolean; role
 		} as any, opts?.compatLoader ? { compatLoader: opts.compatLoader } : {});
 		if (prev !== undefined) process.env.PI_AUTO_MODE_DEBUG = prev; else delete process.env.PI_AUTO_MODE_DEBUG;
 	};
+	madeHarnesses.push(h as Harness);
 	return h as Harness;
 }
 
@@ -167,6 +168,11 @@ const readAudit = () =>
 	fs.readFileSync(path.join(VERDICTS(), "s1.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
 const clearAudit = () => fs.rmSync(VERDICTS(), { recursive: true, force: true });
 
+/** Every harness built in the running test; shut down after it so the module-level root registries (rootUi, rootGateState) never leak into the next test. */
+const madeHarnesses: Harness[] = [];
+afterEach(async () => {
+	for (const h of madeHarnesses.splice(0)) await h.handlers.session_shutdown?.({}, h.ctx);
+});
 beforeAll(() => { process.env.PI_CODING_AGENT_DIR = TMP_AGENT; });
 afterAll(() => { delete process.env.PI_CODING_AGENT_DIR; });
 
@@ -3931,11 +3937,17 @@ describe("subagent gate (omp ctx.agent.kind = sub)", () => {
 	async function withBridge(
 		cfg: Parameters<typeof setConfig>[0],
 		fn: (root: Harness, sub: Harness) => Promise<void>,
-		opts: { rootHasUI?: boolean } = {},
+		opts: { rootHasUI?: boolean; rootSession?: object } = {},
 	): Promise<void> {
 		// the production default is "off"; bridge tests opt in to "normal" unless they say otherwise
 		// (an explicit `subagentGate: undefined` key exercises the true default)
 		const root = session({ subagentGate: "normal", ...cfg });
+		if (opts.rootSession) {
+			// after session(): setConfig wipes the session dir
+			const dir = path.join(TMP_AGENT, "config", "verdict-sessions");
+			fs.mkdirSync(dir, { recursive: true });
+			fs.writeFileSync(path.join(dir, "s1.json"), JSON.stringify(opts.rootSession));
+		}
 		root.ctx.hasUI = opts.rootHasUI ?? true;
 		await root.handlers["session_start"]({}, root.ctx);
 		const sub = makeHarness();
@@ -3968,6 +3980,27 @@ describe("subagent gate (omp ctx.agent.kind = sub)", () => {
 			return promise;
 		};
 	};
+
+	test("the root session's subagentGate override governs subagents: session normal over global auto prompts the root UI", async () => {
+		await withBridge({ subagentGate: "auto" }, async (root, sub) => {
+			sub.ctx.sessionManager.getSessionId = () => "sub-1";
+			sub.responses = [ASK];
+			const r = await toolCall(sub, "bash", { command: "cargo build" });
+			expect(root.confirms).toBe(1);
+			expect(r).toBeUndefined();
+		}, { rootSession: { subagentGate: "normal" } });
+	});
+
+	test("the root session's subagentGate override governs subagents: session auto over global normal never prompts", async () => {
+		await withBridge({ subagentGate: "normal" }, async (root, sub) => {
+			sub.ctx.sessionManager.getSessionId = () => "sub-1";
+			sub.responses = [ASK];
+			const r = await toolCall(sub, "bash", { command: "cargo build" });
+			expect(r?.block).toBe(true);
+			expect(String(r.reason)).toContain("subagent-auto");
+			expect(root.confirms).toBe(0);
+		}, { rootSession: { subagentGate: "auto" } });
+	});
 
 	test("normal: a classifier ask prompts the root UI, not the subagent's; the answer decides", async () => {
 		await withBridge({}, async (root, sub) => {
@@ -4600,6 +4633,23 @@ describe("approval modes", () => {
 	});
 
 	describe("scopes", () => {
+		test("/automode panel sets subagentGate per session (omp only)", async () => {
+			const h = session({}, { roles: true });
+			await h.handlers.session_start({}, h.ctx);
+			const after: string[] = [];
+			driveMenu(h, [...times(5, MENU.DOWN), MENU.RIGHT, MENU.RIGHT], [], after);
+			await h.commands.automode.handler("", h.ctx);
+			expect(after[4]).toContain("subagent asks");
+			expect(JSON.parse(fs.readFileSync(path.join(TMP_AGENT, "config", "verdict-sessions", "s1.json"), "utf8"))).toEqual({ subagentGate: "normal" });
+		});
+		test("without omp the /automode panel has no subagent row", async () => {
+			const h = session({});
+			const rendered: string[] = [];
+			driveMenu(h, [], rendered);
+			await h.handlers.session_start({}, h.ctx);
+			await h.commands.automode.handler("", h.ctx);
+			expect(rendered[0]).not.toContain("subagent asks");
+		});
 		test("session beats user config, persists per session id, and survives a session_start", async () => {
 			const h = session({ mode: "unattended" });
 			await h.handlers.session_start({}, h.ctx);
@@ -5928,7 +5978,9 @@ describe("gate briefing (GR-7)", () => {
 	});
 
 	test("mode off and an ungated subagent get no briefing", async () => {
-		expect(await briefed(session({}, { verdictMode: "off" }))).toBeUndefined();
+		const root = session({}, { verdictMode: "off" });
+		expect(await briefed(root)).toBeUndefined();
+		await root.handlers.session_shutdown({}, root.ctx); // a running root's subagentGate would govern the subagent below
 		const h = session({ subagentGate: "off" });
 		h.ctx.agent = SUB;
 		expect(await briefed(h)).toBeUndefined();

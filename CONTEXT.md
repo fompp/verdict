@@ -406,7 +406,7 @@ Rules: [GR-3](docs/adjudication-rules.md#gr-3-unattended-consensus)
 ### Subagents
 
 **Subagent gate**:
-The omp-only setting that decides whether and how the gate applies to subagent sessions.
+The omp-only setting, taken from the root session, that decides whether and how the gate applies to its subagent sessions.
 Rules: [SG-1](docs/adjudication-rules.md#sg-1-identity-and-off), [SG-2](docs/adjudication-rules.md#sg-2-normal), [SG-3](docs/adjudication-rules.md#sg-3-auto)
 
 **Resolution without a human**:

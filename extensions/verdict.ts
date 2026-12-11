@@ -460,7 +460,7 @@ export const APPROVAL_KEYS = ["mode", ...PERCENT_KEYS, "unattendedDenyPaths", "u
 export type ApprovalKey = (typeof APPROVAL_KEYS)[number];
 export type SettingSource = "session" | "local" | "global" | "default";
 /** Keys a session override may carry: the approval keys plus the switches the `/verdict` menu edits per session. */
-export const SESSION_KEYS = [...APPROVAL_KEYS, "builtinDenyFloor", "gateOmpDir", "footer", "modeStatus", "grantStatus"] as const;
+export const SESSION_KEYS = [...APPROVAL_KEYS, "builtinDenyFloor", "gateOmpDir", "footer", "modeStatus", "grantStatus", "subagentGate"] as const;
 export type SessionKey = (typeof SESSION_KEYS)[number];
 const isSessionKey = (k: string): k is SessionKey => (SESSION_KEYS as readonly string[]).includes(k);
 /** Per-id map keys (built-in rule actions) a session override may carry; kept apart from SESSION_KEYS, whose Record maps hold scalar meanings. */
@@ -542,7 +542,7 @@ interface UserRules {
 	/** #67: does the second layer adjudicate cascaded calls ("enforce") or only record its
 	 *  opinion while the human decides ("shadow", default)? */
 	classifierFallbackMode: "shadow" | "enforce";
-	/** Subagent gate mode (omp only): "off" = gate inert in subagents; "normal" = asks prompt on the root UI, unanswered within subagentAskTimeoutMs → resolved by the second model; "auto" = never prompt, resolved by the second model. Default "off". */
+	/** Subagent gate mode (omp only): "off" = gate inert in subagents; "normal" = asks prompt on the root UI, unanswered within subagentAskTimeoutMs → resolved by the second model; "auto" = never prompt, resolved by the second model. Default "auto". */
 	subagentGate: "off" | "normal" | "auto";
 	/** normal-mode root-dialog deadline in ms, measured from enqueue (queue wait counts). Default 60000. */
 	subagentAskTimeoutMs: number;
@@ -1264,6 +1264,9 @@ function sessionOnlyLoad(sessionRaw: Record<string, unknown>, skipped: string[],
 	let grantStatus = true;
 	if (typeof session.grantStatus === "boolean") grantStatus = session.grantStatus;
 	else if (session.grantStatus !== undefined) skipped.push(`grantStatus: ${JSON.stringify(session.grantStatus)}`);
+	const sg = session.subagentGate;
+	const sgOk = sg === "off" || sg === "normal" || sg === "auto";
+	if (sg !== undefined && !sgOk) skipped.push(`subagentGate: ${JSON.stringify(sg)}`);
 	return {
 		rules: withContributedLists({
 			...EMPTY_RULES,
@@ -1273,6 +1276,7 @@ function sessionOnlyLoad(sessionRaw: Record<string, unknown>, skipped: string[],
 			gateOmpDir,
 			modeStatus,
 			grantStatus,
+			subagentGate: sgOk ? sg : EMPTY_RULES.subagentGate,
 			footer: footerOk ? footer : EMPTY_RULES.footer,
 			dangerRules: parseDangerRules(mergeRuleMaps("dangerRules", [Object.assign({}, ...contributions.map((c) => c.dangerRules)), session.dangerRules], skipped), floorOn, skipped),
 			pathRules: parsePathRules(mergeRuleMaps("pathRules", [session.pathRules], skipped), floorOn, skipped),
@@ -4143,10 +4147,11 @@ const ENUM_VALUES: Partial<Record<SessionKey, readonly string[]>> = {
 	unattendedOmpDir: ["deny", "allow"],
 	classifierFallbackMode: ["shadow", "enforce"],
 	footer: ["full", "compact", "off"],
+	subagentGate: ["off", "normal", "auto"],
 };
 
 /** What a key means when no scope sets it (global scope shows these instead of `inherit`). */
-const MENU_DEFAULTS: Partial<Record<SessionKey, string>> = { mode: "auto", unattendedDenyPaths: "deny", unattendedOmpDir: "deny", classifierFallbackMode: "shadow", builtinDenyFloor: "on", gateOmpDir: "on", footer: "full", modeStatus: "on", grantStatus: "on" };
+const MENU_DEFAULTS: Partial<Record<SessionKey, string>> = { mode: "auto", unattendedDenyPaths: "deny", unattendedOmpDir: "deny", classifierFallbackMode: "shadow", builtinDenyFloor: "on", gateOmpDir: "on", footer: "full", modeStatus: "on", grantStatus: "on", subagentGate: "auto" };
 
 /** One-line meaning of each enum value, shown under the selected row (`inherit` and percent values are composed by the controller). */
 const VALUE_MEANING: Record<string, Record<string, string>> = {
@@ -4167,6 +4172,11 @@ const VALUE_MEANING: Record<string, Record<string, string>> = {
 	footer: { full: "full — Nerd Font powerline blocks (default)", compact: "compact — plain one-line text", off: "off — no footer status" },
 	modeStatus: { on: "on — mode chip in the prompt status bar (default; hidden on pi while the footer is on)", off: "off — no mode chip in the prompt status bar" },
 	grantStatus: { on: "on — permission-grant count in the prompt status bar when any are active (default; hidden on pi while the footer is on)", off: "off — no grant count in the prompt status bar" },
+	subagentGate: {
+		auto: "auto — subagent asks never reach you: the fallback model decides, and only its explicit allow runs the call (default)",
+		normal: "normal — subagent asks appear in this session's dialog; unanswered after subagentAskTimeoutMs, the fallback model decides",
+		off: "off — subagents are ungated: their tool calls run unchecked",
+	},
 };
 
 /** What each percent key does when set (the value `off` disables it). */
@@ -6864,6 +6874,9 @@ function subagentLabel(id: { id: string; name: string }): string {
  *  are re-bound per subagent session but module variables are shared across sessions. */
 let rootUi: UiContext | null = null;
 
+/** SessionState of the top-level session in this process; its effective `subagentGate` (session > local > global) governs every subagent. Module-level like `rootUi`. */
+let rootGateState: SessionState | null = null;
+
 let dialogTail: Promise<void> = Promise.resolve();
 function serializeDialog<T>(fn: () => Promise<T>): Promise<T> {
 	const run = dialogTail.then(fn, fn);
@@ -7491,6 +7504,9 @@ export default function autoMode(pi: ExtensionAPI, deps: AutoModeDeps = {}) {
 		if (report.shortcutWarning) ctx.ui.notify(`verdict: ${report.shortcutWarning}`, "warning");
 	}
 
+	/** The root session's effective subagentGate governs its subagents (three call sites stay in lockstep); falls back to this session's own value when no root runs. */
+	const subagentGateMode = (): UserRules["subagentGate"] => (rootGateState ?? state).userRules.subagentGate;
+
 	/** Set (or with `undefined` drop) one session-scopable key at session scope: persisted per session id, rules reloaded, status refreshed. */
 	function setSessionSetting(key: SessionKey | SessionMapKey, value: unknown, ctx: ExtensionContext): void {
 		if (value === undefined) delete state.sessionOverrides[key];
@@ -7591,6 +7607,7 @@ export default function autoMode(pi: ExtensionAPI, deps: AutoModeDeps = {}) {
 		// A headless root clears the registry; a replaced root (/new, /resume) overwrites it.
 		if (subagentIdentity(ctx) === null) {
 			rootUi = ctx.hasUI ? ctx.ui : null;
+			rootGateState = state;
 			ownRootUi = rootUi;
 			(globalThis as Record<symbol, unknown>)[ACTIVE_MODELS_PROBE] = ownProbe = activeModels;
 		}
@@ -7623,6 +7640,7 @@ export default function autoMode(pi: ExtensionAPI, deps: AutoModeDeps = {}) {
 	pi.on("session_shutdown", () => {
 		liveCtx = null;
 		if (ownRootUi !== null && rootUi === ownRootUi) rootUi = null;
+		if (rootGateState === state) rootGateState = null;
 		ownRootUi = null;
 		const globals = globalThis as Record<symbol, unknown>;
 		if (ownProbe !== null && globals[ACTIVE_MODELS_PROBE] === ownProbe) delete globals[ACTIVE_MODELS_PROBE];
@@ -7775,6 +7793,7 @@ export default function autoMode(pi: ExtensionAPI, deps: AutoModeDeps = {}) {
 			{ label: "unattended", mode: "unattended", items: [{ key: "unattendedDenyThreshold", label: "deny threshold" }, { key: "unattendedDenyPaths", label: "denyPaths hit" }, { key: "unattendedOmpDir", label: ".omp gate hit" }] },
 			{ label: "supervised", mode: "supervised", items: [{ key: "supervisedAllowThreshold", label: "allow threshold" }] },
 		];
+		if (ompSettings() !== null) sections.push({ label: "subagents", mode: null, items: [{ key: "subagentGate", label: "subagent asks" }] });
 		const ctl: MenuController = {
 			title: "approval",
 			icon: "shield",
@@ -8817,7 +8836,7 @@ export default function autoMode(pi: ExtensionAPI, deps: AutoModeDeps = {}) {
 		"Before saying a built-in rule blocks an operation, call get with key \"dangerRules\" (danger rules such as gh-release, sudo, rm-recursive) or \"pathRules\" (path tiers) to see the current action of each rule (deny, ask, allow); get needs no approval. " +
 		"Actions: get (read effective and per-scope values; no approval), set (replace a key's whole value), unset (drop a key at one scope), add/remove (one entry of a list key: allow, deny, denyPaths, tools, rules). " +
 		"Scopes: global = the user config; local = the project config (applied only when the project is trusted); session = this session only, highest precedence. " +
-		"Session scope takes only the approval keys (mode, thresholds, unattendedDenyPaths, unattendedOmpDir, classifierFallbackMode), builtinDenyFloor, gateOmpDir, footer, modeStatus, grantStatus, rootRule, dangerRules and pathRules; on list keys it appends to the effective list. " +
+		"Session scope takes only the approval keys (mode, thresholds, unattendedDenyPaths, unattendedOmpDir, classifierFallbackMode), builtinDenyFloor, gateOmpDir, footer, modeStatus, grantStatus, subagentGate, rootRule, dangerRules and pathRules; on list keys it appends to the effective list. " +
 		"dangerRules (per-id map: action \"deny\"|\"ask\"|\"allow\" for a built-in or custom danger rule, false removes a rule, {pattern, action?, reason?, flags?} adds a custom rule) and pathRules (path tier → action) merge per id with the entries already stored at the scope on set: a null id is dropped at that scope, and unset drops the whole map. " +
 		"Every change opens a confirmation dialog for the user, so always give a clear `reason`; nothing is saved unless the user approves. denyPaths values are never returned (only a count). Not available in subagents.";
 
@@ -9943,7 +9962,8 @@ export default function autoMode(pi: ExtensionAPI, deps: AutoModeDeps = {}) {
 
 	// GR-7: brief the acting agent on the gate every turn (systemPrompt is the string[] of sections, chained).
 	pi.on("before_agent_start", (event, ctx) => {
-		const section = gateBriefing(state.userRules, subagentIdentity(ctx) !== null, planModeActive(ctx));
+		const sub = subagentIdentity(ctx) !== null;
+		const section = gateBriefing(sub ? { ...state.userRules, subagentGate: subagentGateMode() } : state.userRules, sub, planModeActive(ctx));
 		if (section === null) return undefined;
 		return { systemPrompt: [...event.systemPrompt, section] };
 	});
@@ -9973,7 +9993,7 @@ export default function autoMode(pi: ExtensionAPI, deps: AutoModeDeps = {}) {
 		if (state.userRules.mode === "off") return ssh ? { block: true, reason: "SSH authorization is no longer active." } : undefined;
 
 		const sub = subagentIdentity(ctx);
-		const mode = state.userRules.subagentGate;
+		const mode = subagentGateMode();
 		if (sub && mode === "off") return ssh ? { block: true, reason: "SSH authorization is no longer active." } : undefined;
 		const label = sub ? subagentLabel(sub) : null;
 		// A subagent with its own UI (not produced by omp today) uses it; otherwise the root UI, else none
@@ -10159,7 +10179,7 @@ export default function autoMode(pi: ExtensionAPI, deps: AutoModeDeps = {}) {
 
 	pi.events?.on("verdict:ssh-authorize:v1", (data) => {
 		const request = data as { review: { toolName: "ssh_exec" | "ssh_transfer"; input: Record<string, unknown>; requiredReason?: string }; ctx: ExtensionContext; toolCallId: string; signal?: AbortSignal; claim: (decide: () => Promise<{ kind: "allow" } | { kind: "deny"; reason: string }>) => void };
-		if (state.userRules.mode === "off" || (subagentIdentity(request.ctx) && state.userRules.subagentGate === "off")) return;
+		if (state.userRules.mode === "off" || (subagentIdentity(request.ctx) && subagentGateMode() === "off")) return;
 		request.claim(async () => {
 			const blocked = await gateCall(request.review, request.ctx, request.toolCallId, undefined, undefined, { requiredReason: request.review.requiredReason, signal: request.signal });
 			return blocked ? { kind: "deny", reason: blocked.reason } : { kind: "allow" };
