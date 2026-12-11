@@ -7,8 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/lang/zh-CN/
 
 ## [Unreleased]
 
+## [2.4.0] - 2026-12-11
+
 ### Added
 
+- On Tern, a `needs-you` card is raised while an approval (ask) dialog or a choice question waits for an answer, and cleared when it is answered.
 - `subagentGate` is now session-scopable and shown in the `/automode` panel as the row `subagent asks` (omp only). The root session's effective value (session > local > global) governs its running subagents; a subagent's own config value applies only when no root session runs ([SG-1](docs/adjudication-rules.md#sg-1-identity-and-off), [CF-5](docs/adjudication-rules.md#cf-5-session-scope)).
 
 ## [2.2.2] - 2026-12-09
